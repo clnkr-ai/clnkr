@@ -225,12 +225,14 @@ restores the draft you started typing. History persists across
 conversations. Approval and clarification replies entered at dedicated
 reply prompts stay out of history.</p>
 <p>Type or backspace at the end of a single-line draft. <strong>Ctrl-U</strong> clears
-the draft. <strong>Ctrl-G</strong> opens the whole draft in <strong>$EDITOR</strong> (default
-<strong>vi</strong>). An editor executable can have a path containing spaces. Editor
-commands with simple space-separated arguments, such as <strong>code &ndash;wait</strong>,
-also work. Use an editor that waits until you close the file. After the
-editor exits, press <strong>Enter</strong> to submit. If the editor fails, clnkr
-restores the original draft.</p>
+the draft. <strong>Ctrl-G</strong> opens the whole draft in
+<strong>$<code>EDITOR**. If **</code>$EDITOR</strong> is unset or empty, clnkr uses
+<strong>/usr/bin/editor</strong> if it is executable, or <strong>vi</strong> from <strong>$PATH</strong>
+otherwise. An editor executable can have a path containing spaces.
+Editor commands with simple space-separated arguments, such as
+<code>code --wait</code>, also work. Use an editor that waits until you close the
+file. After the editor exits, press <strong>Enter</strong> to submit. If the selected
+editor fails, clnkr reports the error and restores the original draft.</p>
 <p>Terminals with bracketed paste mark the start and end of pasted text. A
 multiline paste stays in the draft until you press <strong>Enter</strong>. If a paste
 stalls, pause and press the terminal interrupt key to exit. On older
