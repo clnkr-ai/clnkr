@@ -24,26 +24,26 @@ func OpenPromptHistory(cwd string) (PromptHistory, error) {
 	}
 	h.path = filepath.Join(dir, "prompt-history")
 	data, err := os.ReadFile(h.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return h, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return h, err
 	}
-	// JSON text sequences delimit each record at the start. A truncated write
-	// cannot hide the next complete prompt, even when another process appends it.
-	for record := range bytes.SplitSeq(data, []byte{0x1e}) {
+	// A concurrent append may still be writing the final JSON string. Only
+	// read through the last newline. The record separator lets the reader
+	// recover later prompts if an earlier append stopped midway.
+	complete := data[:bytes.LastIndexByte(data, '\n')+1]
+	var recordErr error
+	for record := range bytes.SplitSeq(complete, []byte{0x1e}) {
 		if len(record) == 0 {
 			continue
 		}
 		var prompt string
-		if json.Unmarshal(record, &prompt) != nil {
-			err = fmt.Errorf("incomplete or invalid prompt history record in %s", h.path)
+		if record[len(record)-1] != '\n' || json.Unmarshal(record, &prompt) != nil {
+			recordErr = fmt.Errorf("incomplete or invalid prompt history record in %s", h.path)
 			continue
 		}
 		h.Entries = append(h.Entries, prompt)
 	}
-	return h, err
+	return h, recordErr
 }
 
 func (h *PromptHistory) Add(text string) error {

@@ -269,7 +269,7 @@ func (t *terminalPrompt) ReadPrompt(_ bool) (string, error) {
 			_, _ = fmt.Fprint(os.Stderr, "\r\x1b[K")
 			// The editor shares the foreground process group. Consume its SIGINT
 			// here and start the next prompt read with a fresh interrupt context.
-			edited, err := editPrompt(lifetime, string(d.text))
+			edited, err := editPrompt(lifetime, string(d.text), "/usr/bin/editor")
 			stop()
 			if err != nil {
 				_, _ = fmt.Fprintln(os.Stderr, "Editor:", err)
