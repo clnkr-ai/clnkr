@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.21 (2026-11-28)
+
+- When `$EDITOR` is unset or empty, Ctrl-G now prefers an executable `/usr/bin/editor` over `vi` on `$PATH`.
+
 ## 0.3.20 (2026-11-28)
 
 - On Linux and macOS, use Up/Down or Ctrl-P/Ctrl-N at `clnkr>` to recall prompts from earlier sessions in the same directory. Moving past the newest saved prompt restores your unfinished draft.
