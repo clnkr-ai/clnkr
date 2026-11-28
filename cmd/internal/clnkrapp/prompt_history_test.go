@@ -67,7 +67,7 @@ func TestPromptHistoryRecoversAfterIncompleteWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString("\x1e\"interrupted"); err != nil {
+	if _, err := f.WriteString("\x1e\"interrupted\x1e\"missing newline\""); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -79,5 +79,40 @@ func TestPromptHistoryRecoversAfterIncompleteWrite(t *testing.T) {
 	h, err = OpenPromptHistory(cwd)
 	if err == nil || !slices.Equal(h.Entries, []string{"first", "second"}) {
 		t.Fatalf("history: %#v, %v", h.Entries, err)
+	}
+}
+
+func TestPromptHistoryReadsOnlyFinishedRecords(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cwd := t.TempDir()
+	h, err := OpenPromptHistory(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Add("already saved"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(h.path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+
+	// Read at two boundaries that a concurrent append can expose.
+	for _, part := range []string{"\x1e\"in pro", "gress\""} {
+		if _, err := f.WriteString(part); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := OpenPromptHistory(cwd)
+		if err != nil || !slices.Equal(snapshot.Entries, []string{"already saved"}) {
+			t.Fatalf("unfinished record: got %q, %v", snapshot.Entries, err)
+		}
+	}
+	if _, err := f.WriteString("\n"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := OpenPromptHistory(cwd)
+	if err != nil || !slices.Equal(snapshot.Entries, []string{"already saved", "in progress"}) {
+		t.Fatalf("finished record: got %q, %v", snapshot.Entries, err)
 	}
 }

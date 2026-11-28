@@ -3,6 +3,7 @@
 ## 0.3.21 (2026-11-28)
 
 - When `$EDITOR` is unset or empty, Ctrl-G now prefers an executable `/usr/bin/editor` over `vi` on `$PATH`.
+- Opening clnkr while another session saves a prompt in the same directory no longer produces a false history warning.
 
 ## 0.3.20 (2026-11-28)
 
