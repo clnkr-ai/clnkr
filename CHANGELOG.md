@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.22 (2026-11-29)
+
+- On 64-bit Linux PowerPC, the prompt now honors the terminal's configured control keys. With the default settings, Ctrl-C interrupts, Ctrl-D exits an empty prompt, Ctrl-U clears the line, and Ctrl-W erases a word.
+
 ## 0.3.21 (2026-11-28)
 
 - When `$EDITOR` is unset or empty, Ctrl-G now prefers an executable `/usr/bin/editor` over `vi` on `$PATH`.

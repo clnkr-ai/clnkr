@@ -19,6 +19,23 @@ import (
 	"github.com/clnkr-ai/clnkr/cmd/internal/clnkrapp"
 )
 
+const (
+	keyCarriageReturn = "\r"
+	keyLineFeed       = "\n"
+	keyBackspace      = "\b"
+	keyNUL            = "\x00"
+	keyCtrlG          = "\a"
+	keyCtrlP          = "\x10"
+	keyCtrlN          = "\x0e"
+	keyUp             = "\x1b[A"
+	keyDown           = "\x1b[B"
+	// In application cursor mode, the same arrow keys send a different prefix.
+	keyUpApplication    = "\x1bOA"
+	keyDownApplication  = "\x1bOB"
+	bracketedPasteStart = "\x1b[200~"
+	bracketedPasteEnd   = "\x1b[201~"
+)
+
 type terminalPrompt struct{ history clnkrapp.PromptHistory }
 
 func interactiveInput(cwd string, tty bool) promptReader {
@@ -67,7 +84,7 @@ func (*terminalPrompt) ReadLine(ctx context.Context) (string, error) {
 	return strings.TrimSuffix(string(buf[:n]), "\n"), err
 }
 
-func termAttributes(request uintptr, settings *syscall.Termios) syscall.Errno {
+func termAttributes(request uintptr, settings *terminalAttributes) syscall.Errno {
 	return ioctl(0, request, unsafe.Pointer(settings))
 }
 
@@ -78,7 +95,7 @@ type promptDraft struct {
 	history []string
 	index   int
 	width   int
-	cooked  syscall.Termios
+	cooked  terminalAttributes
 }
 
 func (d *promptDraft) recall(offset int) {
@@ -168,7 +185,7 @@ func (d *promptDraft) paste(ctx context.Context, marked bool) (bool, error) {
 		}
 		last = time.Now()
 		data = append(data, buf[0])
-		if marked && bytes.HasSuffix(data, []byte("\x1b[201~")) {
+		if marked && bytes.HasSuffix(data, []byte(bracketedPasteEnd)) {
 			data = data[:len(data)-6]
 			break
 		}
@@ -208,22 +225,22 @@ func (d *promptDraft) keys(ctx context.Context) (string, error) {
 			return "", err
 		}
 		switch key {
-		case "\r", "\n", "\x1b[200~":
-			pasted, err := d.paste(ctx, key == "\x1b[200~")
+		case keyCarriageReturn, keyLineFeed, bracketedPasteStart:
+			pasted, err := d.paste(ctx, key == bracketedPasteStart)
 			if err != nil || !pasted {
 				return key, err
 			}
 		case string(cc[syscall.VINTR]):
 			return "", context.Canceled
-		case "\a", string(cc[syscall.VSUSP]):
+		case keyCtrlG, string(cc[syscall.VSUSP]):
 			return key, nil
-		case "\x00", string(cc[syscall.VEOF]): // Linux exposes a queued canonical EOF as NUL.
+		case keyNUL, string(cc[syscall.VEOF]): // Linux exposes a queued canonical EOF as NUL.
 			if len(d.text) == 0 {
 				return "", io.EOF
 			}
-		case "\x10", "\x1b[A", "\x1bOA":
+		case keyCtrlP, keyUp, keyUpApplication:
 			d.recall(-1)
-		case "\x0e", "\x1b[B", "\x1bOB":
+		case keyCtrlN, keyDown, keyDownApplication:
 			d.recall(1)
 		case string(cc[syscall.VKILL]):
 			d.text = nil
@@ -232,7 +249,7 @@ func (d *promptDraft) keys(ctx context.Context) (string, error) {
 				continue
 			}
 			switch key {
-			case "\b", string(cc[syscall.VERASE]):
+			case keyBackspace, string(cc[syscall.VERASE]):
 				_, n := utf8.DecodeLastRune(d.text)
 				d.text = d.text[:len(d.text)-n]
 			case string(cc[syscall.VWERASE]):
@@ -265,7 +282,7 @@ func (t *terminalPrompt) ReadPrompt(_ bool) (string, error) {
 			return "", err
 		}
 		switch action {
-		case "\a":
+		case keyCtrlG:
 			_, _ = fmt.Fprint(os.Stderr, "\r\x1b[K")
 			// The editor shares the foreground process group. Consume its SIGINT
 			// here and start the next prompt read with a fresh interrupt context.
