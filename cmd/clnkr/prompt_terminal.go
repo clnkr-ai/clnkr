@@ -84,7 +84,7 @@ func (*terminalPrompt) ReadLine(ctx context.Context) (string, error) {
 	return strings.TrimSuffix(string(buf[:n]), "\n"), err
 }
 
-func termAttributes(request uintptr, settings *syscall.Termios) syscall.Errno {
+func termAttributes(request uintptr, settings *terminalAttributes) syscall.Errno {
 	return ioctl(0, request, unsafe.Pointer(settings))
 }
 
@@ -95,7 +95,7 @@ type promptDraft struct {
 	history []string
 	index   int
 	width   int
-	cooked  syscall.Termios
+	cooked  terminalAttributes
 }
 
 func (d *promptDraft) recall(offset int) {

@@ -17,6 +17,17 @@ import (
 	"unsafe"
 )
 
+func stty(t *testing.T, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("stty", args...)
+	cmd.Stdin = os.Stderr // The slave side of the test terminal.
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("stty %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // Run one conversation in its own controlling terminal. Check the model request
 // independently of the terminal display, where drafts can appear before submission.
 func testTerminalSubmission(
@@ -81,14 +92,7 @@ func testTerminalSubmission(
 		var stdout bytes.Buffer
 		cmd.Stdin, cmd.Stderr, cmd.Stdout = os.Stderr, os.Stderr, &stdout
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-		attributes := func() syscall.Termios {
-			var term syscall.Termios
-			if errno := ioctl(os.Stderr.Fd(), syscall.TCGETS, unsafe.Pointer(&term)); errno != 0 {
-				t.Fatal(errno)
-			}
-			return term
-		}
-		original := attributes()
+		original := stty(t, "-g")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -123,8 +127,8 @@ func testTerminalSubmission(
 		waitForOutput(t, out, "state=done")
 		send("\x04")
 		requireProgramStatusExit(t, cmd, 0)
-		if got := attributes(); got != original {
-			t.Fatalf("terminal not restored: %+v, want %+v", got, original)
+		if got := stty(t, "-g"); got != original {
+			t.Fatalf("terminal not restored: %s, want %s", got, original)
 		}
 		if strings.TrimSpace(stdout.String()) != "finished" {
 			t.Fatalf("stdout: %q", stdout.String())
@@ -185,14 +189,8 @@ func TestInterruptedPasteRestoresTerminal(t *testing.T) {
 		defer cleanup()
 		cmd.Env = append(cmd.Env, "TERM=xterm")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-		var original syscall.Termios
-		if errno := ioctl(os.Stderr.Fd(), syscall.TCGETS, unsafe.Pointer(&original)); errno != 0 {
-			t.Fatal(errno)
-		}
-		original.Cc[syscall.VINTR] = 24 // Ctrl-X
-		if errno := ioctl(os.Stderr.Fd(), syscall.TCSETS, unsafe.Pointer(&original)); errno != 0 {
-			t.Fatal(errno)
-		}
+		stty(t, "intr", "^X")
+		original := stty(t, "-g")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -205,14 +203,8 @@ func TestInterruptedPasteRestoresTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireProgramStatusExit(t, cmd, 130)
-		var got syscall.Termios
-		if errno := ioctl(
-			os.Stderr.Fd(),
-			syscall.TCGETS,
-			unsafe.Pointer(&got),
-		); errno != 0 ||
-			got != original {
-			t.Fatalf("terminal restoration failed: %v", errno)
+		if got := stty(t, "-g"); got != original {
+			t.Fatalf("terminal not restored: %s, want %s", got, original)
 		}
 	})
 }
