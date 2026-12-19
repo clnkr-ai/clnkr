@@ -89,6 +89,8 @@ func requestInt(value int, set bool) providerdomain.OptionalInt {
 
 func WriteEventLog(w io.Writer, e clnkr.Event) error {
 	switch e := e.(type) {
+	case clnkr.EventModelQueryStart, clnkr.EventModelQueryDone:
+		return nil
 	case clnkr.EventResponse:
 		canonical, err := clnkr.CanonicalTurnJSON(e.Turn)
 		if err != nil {

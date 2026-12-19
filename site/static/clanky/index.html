@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clanky for iPhone | Support</title>
+  <meta name="description" content="Connect Clanky to your AI server, fix connection problems, control what you share, or email support.">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="brand" href="./"><img src="icon.png" alt="" width="56" height="56">Clanky</a>
+      <nav aria-label="Clanky">
+        <a href="#help">Get help</a>
+        <a href="privacy.html">Privacy Policy</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>Clanky for iPhone</h1>
+    <p class="intro">Ask the person who runs your AI server for the server address, model ID, and API key. The model ID tells Clanky which AI to use. The API key is your private code to connect.</p>
+
+    <h2>Connect with a family setup link</h2>
+    <ol>
+      <li>Open the link on your iPhone. Check that you recognize the server address and model.</li>
+      <li>Choose your API key with Password AutoFill or tap <strong>Paste</strong>. Then tap <strong>Connect</strong>.</li>
+      <li>Read what Clanky will share. If you trust the server, tap <strong>Allow sharing</strong>.</li>
+      <li>When Clanky says <strong>Ready</strong>, send a message.</li>
+    </ol>
+
+    <h2>Connect without a link</h2>
+    <ol>
+      <li>Tap the gear to open <strong>Model settings</strong> if needed. Enter the server address in <strong>API base URL</strong>.</li>
+      <li>Enter the <strong>Model ID</strong> and your API key.</li>
+      <li>Tap <strong>Save</strong>. If Clanky asks to share, check the server and model. If you trust the server, tap <strong>Allow sharing</strong>.</li>
+    </ol>
+    <details>
+      <summary>Requirements for server operators</summary>
+      <p>The server must support the OpenAI Responses API, tool calls, and structured replies. If you use a family setup link, Clanky also checks the server’s list of models.</p>
+    </details>
+
+    <h2>If Clanky can’t connect</h2>
+    <ul>
+      <li>If the server uses a private network, connect your iPhone to that network first.</li>
+      <li>Check the server address and model ID with the person who runs the server.</li>
+      <li>If the server rejects a saved key, tap the gear, then <strong>Update API key</strong>. Enter the new key and tap <strong>Save</strong>.</li>
+    </ul>
+
+    <h2>See commands and stop sharing</h2>
+    <p>The AI can run commands in Clanky’s workspace, the part of the app where it keeps files on your iPhone. Tap the terminal icon to turn on <strong>Developer Mode</strong> and see the commands and their results.</p>
+    <p>If Clanky is replying, tap <strong>Stop</strong> and wait for the reply to end. The gear is unavailable during a reply.</p>
+    <p>To prevent new requests, tap the gear to open <strong>Model settings</strong>. Tap <strong>Stop sharing with the model</strong>.</p>
+    <p>To reconnect with your saved key, tap <strong>Save</strong> in <strong>Model settings</strong> and confirm sharing.</p>
+
+    <h2 id="help">Get help</h2>
+    <p>If you need access to the server, contact the person who gave you the setup link or runs the server.</p>
+    <p>For help with Clanky, email <a href="mailto:cosgroveb@gmail.com">cosgroveb@gmail.com</a>. Describe the step that failed and the error you saw. Leave out your API key and private messages.</p>
+  </main>
+  <footer class="wrap"><a href="privacy.html">Privacy Policy</a></footer>
+</body>
+</html>

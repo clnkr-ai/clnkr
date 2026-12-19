@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
 	"github.com/clnkr-ai/clnkr/internal/core/transcript"
 )
 
@@ -182,7 +183,7 @@ func (a *Agent) notifyRunError(err error, commandsUsed, modelTurns int) error {
 }
 
 func (a *Agent) appendSuccessfulResponse(resp *Response) error {
-	resp.Turn = turnPointer(resp.Turn)
+	resp.Turn = protocol.TurnPointer(resp.Turn)
 	if resp.Turn == nil {
 		return fmt.Errorf("query model: missing turn")
 	}
@@ -272,12 +273,22 @@ type ExecutorStateSetter interface {
 	SetEnv(map[string]string)
 }
 
+func (a *Agent) queryModel(
+	ctx context.Context,
+	query func(context.Context, []Message) (Response, error),
+) (Response, error) {
+	messages := transcript.CloneMessages(a.messages)
+	a.notify(EventModelQueryStart{})
+	defer a.notify(EventModelQueryDone{})
+	return query(ctx, messages)
+}
+
 // Step runs one query-parse cycle. Policy lives in Run.
 func (a *Agent) Step(ctx context.Context) (Response, error) {
 	a.started = true
 	a.appendStateMessageIfNeeded()
 	a.notify(EventDebug{Message: "querying model..."})
-	resp, err := a.model.Query(ctx, transcript.CloneMessages(a.messages))
+	resp, err := a.queryModel(ctx, a.model.Query)
 	if err != nil {
 		return Response{}, fmt.Errorf("query model: %w", err)
 	}
@@ -299,7 +310,7 @@ func (a *Agent) Step(ctx context.Context) (Response, error) {
 	if err := a.appendSuccessfulResponse(&resp); err != nil {
 		return Response{}, err
 	}
-	a.notify(EventDebug{Message: fmt.Sprintf("parsed turn: %T", resp.Turn)})
+	a.notify(EventDebug{Message: fmt.Sprintf("parsed turn: %s", turnName(resp.Turn))})
 	return resp, nil
 }
 
@@ -386,7 +397,7 @@ func (a *Agent) retryStepLimitSummary(ctx context.Context) error {
 	if finalModel, ok := a.model.(FinalSummaryModel); ok {
 		query = finalModel.QueryFinal
 	}
-	resp, err := query(ctx, transcript.CloneMessages(a.messages))
+	resp, err := a.queryModel(ctx, query)
 	if err != nil {
 		return fmt.Errorf("query model (final): %w", err)
 	}
@@ -399,14 +410,14 @@ func (a *Agent) retryStepLimitSummary(ctx context.Context) error {
 		)
 		return fmt.Errorf("query model (final): %w", resp.ProtocolErr)
 	}
-	resp.Turn = turnPointer(resp.Turn)
+	resp.Turn = protocol.TurnPointer(resp.Turn)
 	if _, ok := resp.Turn.(*DoneTurn); !ok {
-		return fmt.Errorf("query model (final): expected done turn, got %T", resp.Turn)
+		return fmt.Errorf("query model (final): expected done turn, got %s", turnName(resp.Turn))
 	}
 	if err := a.appendSuccessfulResponse(&resp); err != nil {
 		return fmt.Errorf("query model (final): %w", err)
 	}
-	a.notify(EventDebug{Message: fmt.Sprintf("final response turn: %T", resp.Turn)})
+	a.notify(EventDebug{Message: fmt.Sprintf("final response turn: %s", turnName(resp.Turn))})
 	return nil
 }
 

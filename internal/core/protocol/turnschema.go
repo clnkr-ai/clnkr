@@ -1,4 +1,4 @@
-package clnkr
+package protocol
 
 import (
 	"encoding/json"
@@ -8,6 +8,7 @@ import (
 )
 
 type rawTurnEnvelope struct {
+	Choices      json.RawMessage `json:"choices"`
 	Type         string          `json:"type"`
 	Bash         json.RawMessage `json:"bash"`
 	Question     json.RawMessage `json:"question"`
@@ -67,6 +68,7 @@ func strictTurnFromEnvelope(env rawTurnEnvelope) (Turn, error) {
 			return nil, ErrMissingCommand
 		}
 		if err := rejectTurnFields("act",
+			rawTurnField{"choices", env.Choices},
 			rawTurnField{"question", env.Question},
 			rawTurnField{"summary", env.Summary},
 			rawTurnField{"verification", env.Verification},
@@ -107,7 +109,11 @@ func strictTurnFromEnvelope(env rawTurnEnvelope) (Turn, error) {
 		); err != nil {
 			return nil, err
 		}
-		return &ClarifyTurn{Question: question, Reasoning: env.Reasoning}, nil
+		return &ClarifyTurn{
+			Question:  question,
+			Choices:   ParseChoices(env.Choices, nil),
+			Reasoning: env.Reasoning,
+		}, nil
 	case "done":
 		summary, err := parseStringField(env.Summary)
 		if err != nil {
@@ -118,6 +124,7 @@ func strictTurnFromEnvelope(env rawTurnEnvelope) (Turn, error) {
 		}
 		if err := rejectTurnFields("done",
 			rawTurnField{"bash", env.Bash},
+			rawTurnField{"choices", env.Choices},
 			rawTurnField{"question", env.Question},
 		); err != nil {
 			return nil, err
@@ -126,7 +133,7 @@ func strictTurnFromEnvelope(env rawTurnEnvelope) (Turn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := validateDoneVerification(verification, knownRisks); err != nil {
+		if err := ValidateDoneVerification(verification, knownRisks); err != nil {
 			return nil, err
 		}
 		return &DoneTurn{
@@ -269,4 +276,28 @@ func ensureSingleTurnJSONObject(dec *json.Decoder) error {
 		return err
 	}
 	return nil
+}
+
+func ParseChoices(raw json.RawMessage, normalize func(string) string) []string {
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var choices []string
+	for _, item := range entries {
+		var value string
+		if json.Unmarshal(item, &value) != nil {
+			continue
+		}
+		if normalize != nil {
+			value = normalize(value)
+		}
+		value = strings.TrimSpace(value)
+		if value != "" && !seen[value] {
+			choices = append(choices, value)
+			seen[value] = true
+		}
+	}
+	return choices
 }

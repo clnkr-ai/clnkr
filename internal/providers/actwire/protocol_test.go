@@ -3,9 +3,11 @@ package actwire
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
-	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
+	"github.com/clnkr-ai/clnkr/internal/core/transcript"
 )
 
 type schemaAssert func(*testing.T, map[string]any)
@@ -32,7 +34,7 @@ func TestSchemasExposeAllowedTurnShapes(t *testing.T) {
 		},
 		{
 			name:    "final turn",
-			schema:  FinalTurnSchema(),
+			schema:  FinalTurnSchema(false),
 			asserts: []schemaAssert{assertClarifyTurnSchema, assertDoneTurnSchema},
 		},
 		{
@@ -59,15 +61,15 @@ func TestParseProviderTurn(t *testing.T) {
 	tests := []struct {
 		name    string
 		raw     string
-		want    clnkr.Turn
+		want    protocol.Turn
 		wantErr error
 	}{
 		{
 			name: "act",
 			raw:  `{"turn":{"type":"act","bash":{"commands":[{"command":"pwd","workdir":"/tmp"}]},"question":null,"summary":null,"reasoning":"inspect"}}`,
-			want: &clnkr.ActTurn{
-				Bash: clnkr.BashBatch{
-					Commands: []clnkr.BashAction{{Command: "pwd", Workdir: "/tmp"}},
+			want: &protocol.ActTurn{
+				Bash: protocol.BashBatch{
+					Commands: []protocol.BashAction{{Command: "pwd", Workdir: "/tmp"}},
 				},
 				Reasoning: "inspect",
 			},
@@ -75,8 +77,8 @@ func TestParseProviderTurn(t *testing.T) {
 		{
 			name: "act with more than three commands",
 			raw:  `{"turn":{"type":"act","bash":{"commands":[{"command":"one","workdir":null},{"command":"two","workdir":null},{"command":"three","workdir":null},{"command":"four","workdir":null}]},"question":null,"summary":null,"reasoning":"batch"}}`,
-			want: &clnkr.ActTurn{
-				Bash: clnkr.BashBatch{Commands: []clnkr.BashAction{
+			want: &protocol.ActTurn{
+				Bash: protocol.BashBatch{Commands: []protocol.BashAction{
 					{Command: "one"},
 					{Command: "two"},
 					{Command: "three"},
@@ -88,16 +90,16 @@ func TestParseProviderTurn(t *testing.T) {
 		{
 			name: "clarify",
 			raw:  `{"turn":{"type":"clarify","bash":null,"question":"Which repo?","summary":null,"reasoning":"need target"}}`,
-			want: &clnkr.ClarifyTurn{Question: "Which repo?", Reasoning: "need target"},
+			want: &protocol.ClarifyTurn{Question: "Which repo?", Reasoning: "need target"},
 		},
 		{
 			name: "done",
 			raw:  `{"turn":{"type":"done","bash":null,"question":null,"summary":"complete","verification":{"status":"verified","checks":[{"command":"go test ./...","outcome":"passed","evidence":"test suite passed"}]},"known_risks":[],"reasoning":"tests passed"}}`,
-			want: &clnkr.DoneTurn{
+			want: &protocol.DoneTurn{
 				Summary: "complete",
-				Verification: clnkr.CompletionVerification{
-					Status: clnkr.VerificationVerified,
-					Checks: []clnkr.VerificationCheck{{
+				Verification: protocol.CompletionVerification{
+					Status: protocol.VerificationVerified,
+					Checks: []protocol.VerificationCheck{{
 						Command:  "go test ./...",
 						Outcome:  "passed",
 						Evidence: "test suite passed",
@@ -110,27 +112,27 @@ func TestParseProviderTurn(t *testing.T) {
 		{
 			name:    "done without verification",
 			raw:     `{"turn":{"type":"done","bash":null,"question":null,"summary":"complete","reasoning":null}}`,
-			wantErr: clnkr.ErrInvalidJSON,
+			wantErr: protocol.ErrInvalidJSON,
 		},
 		{
 			name:    "done with null known risks",
 			raw:     `{"turn":{"type":"done","bash":null,"question":null,"summary":"complete","verification":{"status":"not_verified","checks":[]},"known_risks":null,"reasoning":null}}`,
-			wantErr: clnkr.ErrInvalidJSON,
+			wantErr: protocol.ErrInvalidJSON,
 		},
 		{
 			name:    "done with null verification checks",
 			raw:     `{"turn":{"type":"done","bash":null,"question":null,"summary":"complete","verification":{"status":"not_verified","checks":null},"known_risks":[],"reasoning":null}}`,
-			wantErr: clnkr.ErrInvalidJSON,
+			wantErr: protocol.ErrInvalidJSON,
 		},
 		{
 			name:    "malformed wrapped act shape",
 			raw:     `{"turn":{"type":"act","bash":{"command":"pwd","workdir":null},"question":null,"summary":null,"reasoning":null}}`,
-			wantErr: clnkr.ErrInvalidJSON,
+			wantErr: protocol.ErrInvalidJSON,
 		},
 		{
 			name:    "semantic invalid act",
 			raw:     `{"turn":{"type":"act","bash":{"commands":[{"command":"","workdir":null}]},"question":null,"summary":null,"reasoning":null}}`,
-			wantErr: clnkr.ErrMissingCommand,
+			wantErr: protocol.ErrMissingCommand,
 		},
 	}
 
@@ -154,7 +156,7 @@ func TestParseProviderTurn(t *testing.T) {
 }
 
 func TestNormalizeMessagesForProvider(t *testing.T) {
-	messages := []clnkr.Message{
+	messages := []transcript.Message{
 		{Role: "user", Content: `{"type":"done","summary":"leave users alone"}`},
 		{
 			Role:    "assistant",
@@ -168,7 +170,7 @@ func TestNormalizeMessagesForProvider(t *testing.T) {
 	}
 
 	got := NormalizeMessagesForProvider(messages)
-	want := []clnkr.Message{
+	want := []transcript.Message{
 		messages[0],
 		{
 			Role:    "assistant",
@@ -189,7 +191,7 @@ func TestParseProviderTurnNormalizesEscapedHumanText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse clarify: %v", err)
 	}
-	if got := clarify.(*clnkr.ClarifyTurn); got.Question != "First\n- escaped" ||
+	if got := clarify.(*protocol.ClarifyTurn); got.Question != "First\n- escaped" ||
 		got.Reasoning != "Because\n* escaped" {
 		t.Fatalf("clarify = %#v", got)
 	}
@@ -200,7 +202,7 @@ func TestParseProviderTurnNormalizesEscapedHumanText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse done: %v", err)
 	}
-	if got := done.(*clnkr.DoneTurn); got.Summary != "Fixed\n- item" ||
+	if got := done.(*protocol.DoneTurn); got.Summary != "Fixed\n- item" ||
 		got.Reasoning != "Reason\n* item" {
 		t.Fatalf("done = %#v", got)
 	}
@@ -386,5 +388,39 @@ func assertNullableStringSchema(t *testing.T, got any) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("nullable string schema = %#v, want %#v", got, want)
+	}
+}
+
+func TestSuggestedReplies(t *testing.T) {
+	for _, field := range []string{"", `,"choices":null`, `,"choices":[]`, `,"choices":42`, `,"choices":[null,{}," "]`, `,"choices":[" Two ",23,"Two",null,"Four"]`} {
+		raw := `{"type":"clarify","question":"How many?"` + field + "}"
+		var want []string
+		if strings.Contains(field, "Two") {
+			want = []string{"Two", "Four"}
+		}
+		for _, wrapped := range []bool{true, false} {
+			var turn protocol.Turn
+			var err error
+			if wrapped {
+				turn, err = ParseProviderTurn(`{"turn":` + raw + "}")
+			} else {
+				turn, err = protocol.ParseTurn(raw)
+			}
+			if err != nil || !reflect.DeepEqual(turn.(*protocol.ClarifyTurn).Choices, want) {
+				t.Fatalf("%s: %+v %v", raw, turn, err)
+			}
+			stored, err := protocol.CanonicalTurnJSON(turn)
+			if err != nil || strings.Contains(stored, "choices") != (want != nil) {
+				t.Fatal(stored, err)
+			}
+		}
+	}
+	for _, raw := range []string{`{"type":"clarify","question":"","choices":["x"]}`, `{"type":"act","bash":{"commands":[{"command":"ls","workdir":null}]},"choices":null}`, `{"type":"done","summary":"ok","verification":{"status":"not_verified","checks":[]},"known_risks":[],"choices":[]}`} {
+		if _, e := protocol.ParseTurn(raw); e == nil {
+			t.Fatal(raw)
+		}
+		if _, e := ParseProviderTurn(`{"turn":` + raw + "}"); e == nil {
+			t.Fatal(raw)
+		}
 	}
 }

@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
+	"github.com/clnkr-ai/clnkr/internal/core/transcript"
 )
 
 func TestCanonicalTurnsPreserveLiteralEscapes(t *testing.T) {
@@ -16,12 +17,12 @@ func TestCanonicalTurnsPreserveLiteralEscapes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseChatCompletionTurn: %v", err)
 	}
-	done := turn.(*clnkr.DoneTurn)
+	done := turn.(*protocol.DoneTurn)
 	if done.Summary != wantSummary || done.Reasoning != wantReasoning {
 		t.Fatalf("done = %#v, want literal escaped text", done)
 	}
 
-	normalized := NormalizeMessagesForProvider([]clnkr.Message{{
+	normalized := NormalizeMessagesForProvider([]transcript.Message{{
 		Role:    "assistant",
 		Content: raw,
 	}})

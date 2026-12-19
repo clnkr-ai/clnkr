@@ -5,31 +5,32 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
+	"github.com/clnkr-ai/clnkr/internal/core/transcript"
 	"github.com/clnkr-ai/clnkr/internal/providers/openaiwire"
 )
 
 type toolCallResponseParts struct {
 	calls      []outputItem
 	text       string
-	replay     []clnkr.ProviderReplayItem
+	replay     []transcript.ProviderReplayItem
 	rawBody    string
-	usage      clnkr.Usage
+	usage      protocol.Usage
 	protocolOK bool
 }
 
-func parseToolCallResponse(respBody []byte) (clnkr.Response, error) {
+func parseToolCallResponse(respBody []byte) (protocol.Response, error) {
 	apiResp, err := unmarshalResponse(respBody)
 	if err != nil {
-		return clnkr.Response{}, err
+		return protocol.Response{}, err
 	}
 	if err := failedResponseError(apiResp); err != nil {
-		return clnkr.Response{}, err
+		return protocol.Response{}, err
 	}
 
 	parts, err := collectToolCallResponseParts(apiResp, string(respBody))
 	if err != nil {
-		return clnkr.Response{}, err
+		return protocol.Response{}, err
 	}
 	if len(parts.calls) > 0 {
 		return responseFromFunctionCalls(parts), nil
@@ -40,11 +41,11 @@ func parseToolCallResponse(respBody []byte) (clnkr.Response, error) {
 func collectToolCallResponseParts(apiResp response, rawBody string) (toolCallResponseParts, error) {
 	parts := toolCallResponseParts{
 		rawBody: rawBody,
-		usage: clnkr.Usage{
+		usage: protocol.Usage{
 			InputTokens:  apiResp.Usage.InputTokens,
 			OutputTokens: apiResp.Usage.OutputTokens,
 		},
-		replay: make([]clnkr.ProviderReplayItem, 0),
+		replay: make([]transcript.ProviderReplayItem, 0),
 	}
 	var text strings.Builder
 
@@ -71,7 +72,7 @@ func collectToolCallResponseParts(apiResp response, rawBody string) (toolCallRes
 			}
 		default:
 			if len(item.Raw) > 0 {
-				parts.replay = append(parts.replay, clnkr.ProviderReplayItem{
+				parts.replay = append(parts.replay, transcript.ProviderReplayItem{
 					Provider:    replayProvider,
 					ProviderAPI: replayProviderAPI,
 					Type:        item.Type,
@@ -90,30 +91,30 @@ func collectToolCallResponseParts(apiResp response, rawBody string) (toolCallRes
 	return parts, nil
 }
 
-func responseFromFunctionCalls(parts toolCallResponseParts) clnkr.Response {
+func responseFromFunctionCalls(parts toolCallResponseParts) protocol.Response {
 	if !parts.protocolOK {
-		return clnkr.Response{
+		return protocol.Response{
 			Raw:   parts.rawBody,
 			Usage: parts.usage,
 			ProtocolErr: fmt.Errorf(
 				"%w: mixed bash tool call and structured text",
-				clnkr.ErrInvalidJSON,
+				protocol.ErrInvalidJSON,
 			),
 		}
 	}
 
-	actions := make([]clnkr.BashAction, 0, len(parts.calls))
-	toolCalls := make([]clnkr.BashToolCall, 0, len(parts.calls))
+	actions := make([]protocol.BashAction, 0, len(parts.calls))
+	toolCalls := make([]transcript.BashToolCall, 0, len(parts.calls))
 	for _, item := range parts.calls {
 		action, call, err := turnFromFunctionCall(item)
 		if err != nil {
-			return clnkr.Response{Raw: parts.rawBody, Usage: parts.usage, ProtocolErr: err}
+			return protocol.Response{Raw: parts.rawBody, Usage: parts.usage, ProtocolErr: err}
 		}
 		actions = append(actions, action)
 		toolCalls = append(toolCalls, call)
 	}
-	return clnkr.Response{
-		Turn:           &clnkr.ActTurn{Bash: clnkr.BashBatch{Commands: actions}},
+	return protocol.Response{
+		Turn:           &protocol.ActTurn{Bash: protocol.BashBatch{Commands: actions}},
 		Raw:            parts.rawBody,
 		Usage:          parts.usage,
 		BashToolCalls:  toolCalls,
@@ -121,43 +122,43 @@ func responseFromFunctionCalls(parts toolCallResponseParts) clnkr.Response {
 	}
 }
 
-func responseFromToolCallText(parts toolCallResponseParts) (clnkr.Response, error) {
+func responseFromToolCallText(parts toolCallResponseParts) (protocol.Response, error) {
 	if strings.TrimSpace(parts.text) == "" {
-		return clnkr.Response{}, fmt.Errorf(
+		return protocol.Response{}, fmt.Errorf(
 			"tool-call response: no usable output_text or bash tool call",
 		)
 	}
 	turn, err := openaiwire.ParseProviderTurn(parts.text)
 	if err != nil {
-		return clnkr.Response{Raw: parts.text, Usage: parts.usage, ProtocolErr: err}, nil
+		return protocol.Response{Raw: parts.text, Usage: parts.usage, ProtocolErr: err}, nil
 	}
-	if _, ok := turn.(*clnkr.ActTurn); ok {
-		return clnkr.Response{
+	if _, ok := turn.(*protocol.ActTurn); ok {
+		return protocol.Response{
 			Raw:   parts.text,
 			Usage: parts.usage,
 			ProtocolErr: fmt.Errorf(
 				"%w: tool-call mode does not accept text act turns",
-				clnkr.ErrInvalidJSON,
+				protocol.ErrInvalidJSON,
 			),
 		}, nil
 	}
-	if _, err := clnkr.CanonicalTurnJSON(turn); err != nil {
-		return clnkr.Response{}, fmt.Errorf("canonicalize tool-call payload: %w", err)
+	if _, err := protocol.CanonicalTurnJSON(turn); err != nil {
+		return protocol.Response{}, fmt.Errorf("canonicalize tool-call payload: %w", err)
 	}
-	return clnkr.Response{Turn: turn, Raw: parts.text, Usage: parts.usage}, nil
+	return protocol.Response{Turn: turn, Raw: parts.text, Usage: parts.usage}, nil
 }
 
-func turnFromFunctionCall(item outputItem) (clnkr.BashAction, clnkr.BashToolCall, error) {
+func turnFromFunctionCall(item outputItem) (protocol.BashAction, transcript.BashToolCall, error) {
 	if strings.TrimSpace(item.CallID) == "" {
-		return clnkr.BashAction{}, clnkr.BashToolCall{}, fmt.Errorf(
+		return protocol.BashAction{}, transcript.BashToolCall{}, fmt.Errorf(
 			"%w: bash tool call missing call_id",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 		)
 	}
 	if item.Name != "bash" {
-		return clnkr.BashAction{}, clnkr.BashToolCall{}, fmt.Errorf(
+		return protocol.BashAction{}, transcript.BashToolCall{}, fmt.Errorf(
 			"%w: unsupported tool %q",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			item.Name,
 		)
 	}
@@ -167,32 +168,32 @@ func turnFromFunctionCall(item outputItem) (clnkr.BashAction, clnkr.BashToolCall
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(item.Arguments), &fields); err != nil {
-		return clnkr.BashAction{}, clnkr.BashToolCall{}, fmt.Errorf(
+		return protocol.BashAction{}, transcript.BashToolCall{}, fmt.Errorf(
 			"%w: malformed bash tool arguments: %v",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			err,
 		)
 	}
 	if _, ok := fields["workdir"]; !ok {
-		return clnkr.BashAction{}, clnkr.BashToolCall{}, fmt.Errorf(
+		return protocol.BashAction{}, transcript.BashToolCall{}, fmt.Errorf(
 			"%w: bash tool arguments missing workdir",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 		)
 	}
 	dec := json.NewDecoder(strings.NewReader(item.Arguments))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&args); err != nil {
-		return clnkr.BashAction{}, clnkr.BashToolCall{}, fmt.Errorf(
+		return protocol.BashAction{}, transcript.BashToolCall{}, fmt.Errorf(
 			"%w: malformed bash tool arguments: %v",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			err,
 		)
 	}
 	if strings.TrimSpace(args.Command) == "" {
-		return clnkr.BashAction{}, clnkr.BashToolCall{}, clnkr.ErrMissingCommand
+		return protocol.BashAction{}, transcript.BashToolCall{}, protocol.ErrMissingCommand
 	}
-	call := clnkr.BashToolCall{ID: item.CallID, Command: args.Command}
-	action := clnkr.BashAction{ID: item.CallID, Command: args.Command}
+	call := transcript.BashToolCall{ID: item.CallID, Command: args.Command}
+	action := protocol.BashAction{ID: item.CallID, Command: args.Command}
 	if args.Workdir != nil {
 		call.Workdir = *args.Workdir
 		action.Workdir = *args.Workdir

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.23 (2026-12-19)
+
+- All model adapters reject responses larger than 1 MiB before parsing. Previously, the agent could run a command if the first 1 MiB formed a valid response.
+- Go callers can use `NewResponsesModel` with native Bash tool calls and reasoning effort. They can request suggested replies for clarification questions. Questions remain valid without suggestions.
+- Go callers can track each model call with `EventModelQueryStart` and `EventModelQueryDone`.
+- In interactive sessions, the usual wait indicator now covers final summary retries after the agent shortens the conversation history.
+
 ## 0.3.22 (2026-11-29)
 
 - On 64-bit Linux PowerPC, the prompt now honors the terminal's configured control keys. With the default settings, Ctrl-C interrupts, Ctrl-D exits an empty prompt, Ctrl-U clears the line, and Ctrl-W erases a word.

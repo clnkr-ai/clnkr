@@ -18,24 +18,6 @@ type BashToolResult = transcript.BashToolResult
 // ProviderReplayItem carries opaque provider/API-scoped data needed for replay.
 type ProviderReplayItem = transcript.ProviderReplayItem
 
-// Usage tracks token consumption for a single LLM call.
-type Usage struct {
-	InputTokens  int
-	OutputTokens int
-}
-
-// Response captures one model reply.
-// On success Turn is non-nil and ProtocolErr is nil.
-// On protocol failure Raw preserves the provider's original assistant text.
-type Response struct {
-	Turn           Turn
-	Raw            string
-	Usage          Usage
-	ProtocolErr    error
-	BashToolCalls  []BashToolCall
-	ProviderReplay []ProviderReplayItem
-}
-
 // ActDecisionKind is the policy decision for an act turn.
 type ActDecisionKind string
 

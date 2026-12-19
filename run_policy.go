@@ -100,7 +100,7 @@ func (s *runPolicyState) handleDone(a *Agent, turn *DoneTurn) (bool, error) {
 	a.notify(
 		EventCompletionGate{
 			Decision: string(decision),
-			Reasons:  cloneStrings(reasons),
+			Reasons:  append([]string{}, reasons...),
 			Summary:  turn.Summary,
 		},
 	)

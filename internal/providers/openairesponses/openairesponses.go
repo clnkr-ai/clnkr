@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -13,12 +12,69 @@ import (
 	"strings"
 	"time"
 
-	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
+	"github.com/clnkr-ai/clnkr/internal/core/responsebody"
+	"github.com/clnkr-ai/clnkr/internal/core/transcript"
 	"github.com/clnkr-ai/clnkr/internal/providers/openaiwire"
+	"github.com/clnkr-ai/clnkr/internal/providers/providerconfig"
 )
+
+type ResponsesOptions struct {
+	BaseURL, APIKey, Model, SystemPrompt string
+	ReasoningEffort                      string
+	SuggestedReplies                     bool
+}
+
+func NewValidated(opts ResponsesOptions) (*Model, error) {
+	u, err := url.Parse(opts.BaseURL)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, fmt.Errorf(
+			"invalid Responses base URL: expected an absolute HTTP or HTTPS URL with a hostname",
+		)
+	}
+	if strings.TrimSpace(opts.Model) == "" {
+		return nil, fmt.Errorf("missing Responses model name")
+	}
+	const provider = providerconfig.ProviderOpenAI
+	api, err := providerconfig.ResolveProviderAPI(
+		provider,
+		providerconfig.ProviderAPIOpenAIResponses,
+		opts.Model,
+	)
+	if err != nil {
+		return nil, err
+	}
+	effort := strings.TrimSpace(opts.ReasoningEffort)
+	request, err := providerconfig.ValidateRequestOptions(
+		provider,
+		api,
+		opts.Model,
+		true,
+		providerconfig.ProviderRequestOptions{
+			Effort: providerconfig.ProviderEffortOptions{Level: effort, Set: effort != ""},
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	level := request.Effort.Level
+	if level == "auto" {
+		level = ""
+	}
+	model := NewModelWithOptions(
+		opts.BaseURL,
+		opts.APIKey,
+		opts.Model,
+		opts.SystemPrompt,
+		Options{ReasoningEffort: level, UseBashToolCalls: true},
+	)
+	model.suggestedReplies = opts.SuggestedReplies
+	return model, nil
+}
 
 // Model talks to the OpenAI Responses API.
 type Model struct {
+	suggestedReplies   bool
 	baseURL            string
 	apiKey             string
 	model              string
@@ -69,7 +125,6 @@ type request struct {
 	Reasoning       *reasoningOptions    `json:"reasoning,omitempty"`
 	MaxOutputTokens *int                 `json:"max_output_tokens,omitempty"`
 	Tools           []openAITool         `json:"tools,omitempty"`
-	ParallelTools   *bool                `json:"parallel_tool_calls,omitempty"`
 }
 
 type textOptions struct {
@@ -156,7 +211,6 @@ type responseItem struct {
 }
 
 const (
-	maxResponseBytes  = 1 << 20 // 1MB
 	maxAttempts       = 5
 	baseRetryDelay    = time.Second
 	replayProvider    = "openai"
@@ -164,27 +218,32 @@ const (
 	includeReasoning  = "reasoning.encrypted_content"
 )
 
-func (m *Model) Query(ctx context.Context, messages []clnkr.Message) (clnkr.Response, error) {
+func (m *Model) Query(
+	ctx context.Context,
+	messages []transcript.Message,
+) (protocol.Response, error) {
 	schema := openaiwire.RequestSchema()
 	if m.unattended {
 		schema = openaiwire.UnattendedRequestSchema()
 	}
-	input := mapMessages(messages)
+
 	var tools []openAITool
-	var parallelTools *bool
 	if m.useBashToolCalls {
-		schema = openaiwire.FinalTurnSchema()
+		schema = openaiwire.FinalTurnSchema(m.suggestedReplies)
 		if m.unattended {
 			schema = openaiwire.DoneOnlySchema()
 		}
-		input = mapToolCallMessages(messages)
+
 		tools = []openAITool{bashToolSchema()}
 	}
-	return m.queryStructured(ctx, input, schema, tools, parallelTools)
+	return m.queryStructured(ctx, mapMessages(messages, m.useBashToolCalls), schema, tools)
 }
 
-func (m *Model) QueryFinal(ctx context.Context, messages []clnkr.Message) (clnkr.Response, error) {
-	return m.queryStructured(ctx, mapMessages(messages), openaiwire.DoneOnlySchema(), nil, nil)
+func (m *Model) QueryFinal(
+	ctx context.Context,
+	messages []transcript.Message,
+) (protocol.Response, error) {
+	return m.queryStructured(ctx, mapMessages(messages, false), openaiwire.DoneOnlySchema(), nil)
 }
 
 func (m *Model) queryStructured(
@@ -192,8 +251,7 @@ func (m *Model) queryStructured(
 	input []responsesInputItem,
 	schema map[string]any,
 	tools []openAITool,
-	parallelTools *bool,
-) (clnkr.Response, error) {
+) (protocol.Response, error) {
 	body, err := json.Marshal(request{
 		Model:           m.model,
 		Instructions:    m.systemPrompt,
@@ -202,7 +260,6 @@ func (m *Model) queryStructured(
 		Reasoning:       m.reasoningOptions(),
 		MaxOutputTokens: m.maxOutputTokensValue(),
 		Tools:           tools,
-		ParallelTools:   parallelTools,
 		Text: &textOptions{
 			Format: &responseFormat{
 				Type:   "json_schema",
@@ -213,38 +270,24 @@ func (m *Model) queryStructured(
 		},
 	})
 	if err != nil {
-		return clnkr.Response{}, fmt.Errorf("marshal request: %w", err)
+		return protocol.Response{}, fmt.Errorf("marshal request: %w", err)
 	}
 
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		respBody, statusCode, retryAfter, err := m.doRequest(ctx, body)
-		if err != nil {
-			return clnkr.Response{}, err
-		}
-		if statusCode == http.StatusOK {
-			if m.useBashToolCalls && len(tools) > 0 {
-				return parseToolCallResponse(respBody)
-			}
-			return parseStructuredResponse(respBody)
-		}
-
-		apiErr := apiError(statusCode, extractErrorMessage(respBody))
-		if !retryableStatus(statusCode) || attempt == maxAttempts {
-			return clnkr.Response{}, apiErr
-		}
-		if err := waitForRetry(ctx, retryDelay(retryAfter, attempt)); err != nil {
-			return clnkr.Response{}, fmt.Errorf("wait before retry: %w", err)
-		}
+	data, err := m.send(ctx, body)
+	if err != nil {
+		return protocol.Response{}, err
 	}
-
-	return clnkr.Response{}, fmt.Errorf("retry loop exhausted")
+	if len(tools) > 0 {
+		return parseToolCallResponse(data)
+	}
+	return parseStructuredResponse(data)
 }
 
-func (m *Model) QueryText(ctx context.Context, messages []clnkr.Message) (string, error) {
+func (m *Model) QueryText(ctx context.Context, messages []transcript.Message) (string, error) {
 	body, err := json.Marshal(request{
 		Model:           m.model,
 		Instructions:    m.systemPrompt,
-		Input:           mapMessages(messages),
+		Input:           mapMessages(messages, false),
 		Reasoning:       m.reasoningOptions(),
 		MaxOutputTokens: m.maxOutputTokensValue(),
 	})
@@ -252,25 +295,33 @@ func (m *Model) QueryText(ctx context.Context, messages []clnkr.Message) (string
 		return "", fmt.Errorf("marshal request: %w", err)
 	}
 
+	data, err := m.send(ctx, body)
+	if err != nil {
+		return "", err
+	}
+	return parseTextResponse(data)
+}
+
+func (m *Model) send(ctx context.Context, body []byte) ([]byte, error) {
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		respBody, statusCode, retryAfter, err := m.doRequest(ctx, body)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if statusCode == http.StatusOK {
-			return parseTextResponse(respBody)
+			return respBody, nil
 		}
 
 		apiErr := apiError(statusCode, extractErrorMessage(respBody))
 		if !retryableStatus(statusCode) || attempt == maxAttempts {
-			return "", apiErr
+			return nil, apiErr
 		}
 		if err := waitForRetry(ctx, retryDelay(retryAfter, attempt)); err != nil {
-			return "", fmt.Errorf("wait before retry: %w", err)
+			return nil, fmt.Errorf("wait before retry: %w", err)
 		}
 	}
 
-	return "", fmt.Errorf("retry loop exhausted")
+	return nil, fmt.Errorf("retry loop exhausted")
 }
 
 func (m *Model) reasoningOptions() *reasoningOptions {
@@ -287,47 +338,13 @@ func (m *Model) maxOutputTokensValue() *int {
 	return &m.maxOutputTokens
 }
 
-func mapMessages(messages []clnkr.Message) []responsesInputItem {
-	normalized := openaiwire.NormalizeMessagesForProvider(messages)
-	input := make([]responsesInputItem, 0, len(normalized))
-	assistantIndex := 0
-	for _, msg := range normalized {
-		if msg.Role == "assistant" {
-			assistantIndex++
-			annotations := []any{}
-			input = append(input, responsesInputItem{
-				Type:   "message",
-				ID:     fmt.Sprintf("msg_prev_%d", assistantIndex),
-				Role:   "assistant",
-				Status: "completed",
-				Content: []responsesContentItem{{
-					Type:        "output_text",
-					Text:        msg.Content,
-					Annotations: &annotations,
-				}},
-			})
-			continue
-		}
-
-		input = append(input, responsesInputItem{
-			Type: "message",
-			Role: msg.Role,
-			Content: []responsesContentItem{{
-				Type: "input_text",
-				Text: msg.Content,
-			}},
-		})
-	}
-	return input
-}
-
-func mapToolCallMessages(messages []clnkr.Message) []responsesInputItem {
+func mapMessages(messages []transcript.Message, tools bool) []responsesInputItem {
 	normalized := openaiwire.NormalizeMessagesForProvider(messages)
 	input := make([]responsesInputItem, 0, len(normalized))
 	knownCalls := make(map[string]struct{})
 	assistantIndex := 0
 	for _, msg := range normalized {
-		if msg.Role == "assistant" && len(msg.BashToolCalls) > 0 {
+		if tools && msg.Role == "assistant" && len(msg.BashToolCalls) > 0 {
 			for _, item := range msg.ProviderReplay {
 				input = appendProviderReplayInput(input, item)
 			}
@@ -337,7 +354,7 @@ func mapToolCallMessages(messages []clnkr.Message) []responsesInputItem {
 			}
 			continue
 		}
-		if msg.BashToolResult != nil {
+		if tools && msg.BashToolResult != nil {
 			if _, ok := knownCalls[msg.BashToolResult.ID]; ok {
 				input = append(input, responsesInputItem{
 					Type:   "function_call_output",
@@ -384,7 +401,7 @@ func includeOptions(tools []openAITool) []string {
 
 func appendProviderReplayInput(
 	input []responsesInputItem,
-	item clnkr.ProviderReplayItem,
+	item transcript.ProviderReplayItem,
 ) []responsesInputItem {
 	if item.Provider != replayProvider || item.ProviderAPI != replayProviderAPI ||
 		len(item.JSON) == 0 {
@@ -406,7 +423,7 @@ func hasEncryptedReasoning(raw json.RawMessage) bool {
 	return strings.TrimSpace(item.EncryptedContent) != ""
 }
 
-func functionCallInput(call clnkr.BashToolCall) responsesInputItem {
+func functionCallInput(call transcript.BashToolCall) responsesInputItem {
 	args := struct {
 		Command string  `json:"command"`
 		Workdir *string `json:"workdir"`
@@ -465,11 +482,15 @@ func (m *Model) doRequest(ctx context.Context, body []byte) ([]byte, int, string
 
 	resp, err := m.client.Do(req)
 	if err != nil {
+		// The URL can contain credentials in its query string.
+		if requestErr, ok := err.(*url.Error); ok {
+			err = requestErr.Err
+		}
 		return nil, 0, "", fmt.Errorf("send request: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	respBody, err := responsebody.ReadResponseBody(resp.Body)
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("read response: %w", err)
 	}
@@ -505,24 +526,24 @@ func joinURLBoundary(baseURL, endpoint string) string {
 	return strings.TrimRight(baseURL, "/") + "/" + strings.TrimLeft(endpoint, "/")
 }
 
-func parseStructuredResponse(respBody []byte) (clnkr.Response, error) {
+func parseStructuredResponse(respBody []byte) (protocol.Response, error) {
 	text, usage, err := extractOutputText(respBody, "structured output")
 	if err != nil {
-		return clnkr.Response{}, err
+		return protocol.Response{}, err
 	}
 
 	turn, err := openaiwire.ParseProviderTurn(text)
 	if err != nil {
-		return clnkr.Response{
+		return protocol.Response{
 			Raw:         text,
 			Usage:       usage,
 			ProtocolErr: err,
 		}, nil
 	}
-	if _, err := clnkr.CanonicalTurnJSON(turn); err != nil {
-		return clnkr.Response{}, fmt.Errorf("canonicalize structured output payload: %w", err)
+	if _, err := protocol.CanonicalTurnJSON(turn); err != nil {
+		return protocol.Response{}, fmt.Errorf("canonicalize structured output payload: %w", err)
 	}
-	return clnkr.Response{
+	return protocol.Response{
 		Turn:  turn,
 		Raw:   text,
 		Usage: usage,
@@ -562,13 +583,13 @@ func parseTextResponse(respBody []byte) (string, error) {
 	return text, nil
 }
 
-func extractOutputText(respBody []byte, mode string) (string, clnkr.Usage, error) {
+func extractOutputText(respBody []byte, mode string) (string, protocol.Usage, error) {
 	var apiResp response
 	if err := json.Unmarshal(respBody, &apiResp); err != nil {
-		return "", clnkr.Usage{}, fmt.Errorf("unmarshal response: %w", err)
+		return "", protocol.Usage{}, fmt.Errorf("unmarshal response: %w", err)
 	}
 	if err := failedResponseError(apiResp); err != nil {
-		return "", clnkr.Usage{}, err
+		return "", protocol.Usage{}, err
 	}
 
 	var b strings.Builder
@@ -582,7 +603,7 @@ func extractOutputText(respBody []byte, mode string) (string, clnkr.Usage, error
 				b.WriteString(content.Text)
 			case "refusal":
 				if strings.TrimSpace(content.Refusal) != "" {
-					return "", clnkr.Usage{}, fmt.Errorf("%s refusal: %s", mode, content.Refusal)
+					return "", protocol.Usage{}, fmt.Errorf("%s refusal: %s", mode, content.Refusal)
 				}
 			}
 		}
@@ -590,9 +611,9 @@ func extractOutputText(respBody []byte, mode string) (string, clnkr.Usage, error
 
 	text := b.String()
 	if strings.TrimSpace(text) == "" {
-		return "", clnkr.Usage{}, fmt.Errorf("no usable output_text in response")
+		return "", protocol.Usage{}, fmt.Errorf("no usable output_text in response")
 	}
-	return text, clnkr.Usage{
+	return text, protocol.Usage{
 		InputTokens:  apiResp.Usage.InputTokens,
 		OutputTokens: apiResp.Usage.OutputTokens,
 	}, nil
@@ -637,7 +658,7 @@ func failedResponseError(apiResp response) error {
 	}
 	err := fmt.Errorf("response failed: %s", message)
 	if openaiwire.IsContextLengthErrorText(message) {
-		return fmt.Errorf("%w: %w", clnkr.ErrContextLengthExceeded, err)
+		return fmt.Errorf("%w: %w", protocol.ErrContextLengthExceeded, err)
 	}
 	return err
 }
@@ -645,7 +666,7 @@ func failedResponseError(apiResp response) error {
 func apiError(statusCode int, message string) error {
 	err := fmt.Errorf("api error (status %d): %s", statusCode, message)
 	if isContextLengthError(statusCode, message) {
-		return fmt.Errorf("%w: %w", clnkr.ErrContextLengthExceeded, err)
+		return fmt.Errorf("%w: %w", protocol.ErrContextLengthExceeded, err)
 	}
 	return err
 }

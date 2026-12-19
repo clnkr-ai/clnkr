@@ -9,7 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
+	"github.com/clnkr-ai/clnkr/internal/core/transcript"
 )
 
 type wireEnvelope struct {
@@ -17,13 +18,14 @@ type wireEnvelope struct {
 }
 
 type wireTurn struct {
-	Type         string            `json:"type"`
-	Bash         *wireBash         `json:"bash"`
-	Question     any               `json:"question"`
-	Summary      any               `json:"summary"`
-	Verification *wireVerification `json:"verification,omitempty"`
-	KnownRisks   any               `json:"known_risks,omitempty"`
-	Reasoning    any               `json:"reasoning"`
+	Choices      []string                         `json:"choices,omitempty"`
+	Type         string                           `json:"type"`
+	Bash         *wireBash                        `json:"bash"`
+	Question     any                              `json:"question"`
+	Summary      any                              `json:"summary"`
+	Verification *protocol.CompletionVerification `json:"verification,omitempty"`
+	KnownRisks   any                              `json:"known_risks,omitempty"`
+	Reasoning    any                              `json:"reasoning"`
 }
 
 type wireBash struct {
@@ -35,56 +37,17 @@ type wireCommand struct {
 	Workdir *string `json:"workdir"`
 }
 
-type wireVerification struct {
-	Status string      `json:"status"`
-	Checks []wireCheck `json:"checks"`
-}
-
-type wireCheck struct {
-	Command  string `json:"command"`
-	Outcome  string `json:"outcome"`
-	Evidence string `json:"evidence"`
-}
-
 func RequestSchema() map[string]any {
-	return structuredOutputSchema(true)
+	return turnSchema(actTurnSchema(), clarifyTurnSchema(false), doneTurnSchema())
 }
 
-// UnattendedRequestSchema accepts act and done turns, but not clarify.
-func UnattendedRequestSchema() map[string]any {
-	return structuredOutputSchema(false)
+func UnattendedRequestSchema() map[string]any { return turnSchema(actTurnSchema(), doneTurnSchema()) }
+func FinalTurnSchema(suggest bool) map[string]any {
+	return turnSchema(clarifyTurnSchema(suggest), doneTurnSchema())
 }
+func DoneOnlySchema() map[string]any { return turnSchema(doneTurnSchema()) }
 
-func FinalTurnSchema() map[string]any {
-	return finalTurnSchema(false)
-}
-
-func DoneOnlySchema() map[string]any {
-	return finalTurnSchema(true)
-}
-
-func structuredOutputSchema(allowClarify bool) map[string]any {
-	choices := []any{actTurnSchema(), doneTurnSchema()}
-	if allowClarify {
-		choices = []any{actTurnSchema(), clarifyTurnSchema(), doneTurnSchema()}
-	}
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"turn": map[string]any{
-				"anyOf": choices,
-			},
-		},
-		"required": []string{"turn"},
-	}
-}
-
-func finalTurnSchema(doneOnly bool) map[string]any {
-	choices := []any{doneTurnSchema()}
-	if !doneOnly {
-		choices = append([]any{clarifyTurnSchema()}, choices...)
-	}
+func turnSchema(choices ...any) map[string]any {
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -136,21 +99,27 @@ func actTurnSchema() map[string]any {
 	}
 }
 
-func clarifyTurnSchema() map[string]any {
+func clarifyTurnSchema(suggest bool) map[string]any {
+	properties := map[string]any{
+		"type":      map[string]any{"type": "string", "const": "clarify"},
+		"bash":      map[string]any{"type": "null"},
+		"question":  map[string]any{"type": "string"},
+		"summary":   map[string]any{"type": "null"},
+		"reasoning": nullableStringSchema(),
+	}
+	required := []string{"type", "bash", "question", "summary", "reasoning"}
+	if suggest {
+		properties["choices"] = map[string]any{
+			"type":  "array",
+			"items": map[string]any{"type": "string"},
+		}
+		required = append(required, "choices")
+	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"properties": map[string]any{
-			"type": map[string]any{
-				"type":  "string",
-				"const": "clarify",
-			},
-			"bash":      map[string]any{"type": "null"},
-			"question":  map[string]any{"type": "string"},
-			"summary":   map[string]any{"type": "null"},
-			"reasoning": nullableStringSchema(),
-		},
-		"required": []string{"type", "bash", "question", "summary", "reasoning"},
+		"properties":           properties,
+		"required":             required,
 	}
 }
 
@@ -218,8 +187,8 @@ func nullableStringSchema() map[string]any {
 	}
 }
 
-func NormalizeMessagesForProvider(messages []clnkr.Message) []clnkr.Message {
-	normalized := make([]clnkr.Message, len(messages))
+func NormalizeMessagesForProvider(messages []transcript.Message) []transcript.Message {
+	normalized := make([]transcript.Message, len(messages))
 	for i, msg := range messages {
 		normalized[i] = msg
 		if msg.Role != "assistant" {
@@ -231,7 +200,7 @@ func NormalizeMessagesForProvider(messages []clnkr.Message) []clnkr.Message {
 			}
 			continue
 		}
-		if turn, err := clnkr.ParseTurn(msg.Content); err == nil {
+		if turn, err := protocol.ParseTurn(msg.Content); err == nil {
 			if wrapped, err := providerJSON(turn); err == nil {
 				normalized[i].Content = wrapped
 			}
@@ -240,7 +209,7 @@ func NormalizeMessagesForProvider(messages []clnkr.Message) []clnkr.Message {
 	return normalized
 }
 
-func ParseProviderTurn(raw string) (clnkr.Turn, error) {
+func ParseProviderTurn(raw string) (protocol.Turn, error) {
 	innerRaw, err := extractWrappedTurn(raw)
 	if err != nil {
 		return nil, err
@@ -253,10 +222,10 @@ func ParseProviderTurn(raw string) (clnkr.Turn, error) {
 	dec := json.NewDecoder(strings.NewReader(innerRaw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&payload); err != nil {
-		return nil, fmt.Errorf("%w: %v", clnkr.ErrInvalidJSON, err)
+		return nil, fmt.Errorf("%w: %v", protocol.ErrInvalidJSON, err)
 	}
 	if err := ensureSingleJSONObject(dec); err != nil {
-		return nil, fmt.Errorf("%w: %v", clnkr.ErrInvalidJSON, err)
+		return nil, fmt.Errorf("%w: %v", protocol.ErrInvalidJSON, err)
 	}
 	payload.Question = normalizeHumanText(payload.Question)
 	payload.Summary = normalizeHumanText(payload.Summary)
@@ -265,35 +234,36 @@ func ParseProviderTurn(raw string) (clnkr.Turn, error) {
 }
 
 type wireTurnPayload struct {
-	Type         string            `json:"type"`
-	Bash         *wireBash         `json:"bash"`
-	Question     string            `json:"question"`
-	Summary      string            `json:"summary"`
-	Verification *wireVerification `json:"verification"`
-	KnownRisks   []string          `json:"known_risks"`
-	Reasoning    string            `json:"reasoning"`
+	Choices      json.RawMessage                  `json:"choices"`
+	Type         string                           `json:"type"`
+	Bash         *wireBash                        `json:"bash"`
+	Question     string                           `json:"question"`
+	Summary      string                           `json:"summary"`
+	Verification *protocol.CompletionVerification `json:"verification"`
+	KnownRisks   []string                         `json:"known_risks"`
+	Reasoning    string                           `json:"reasoning"`
 }
 
 func extractWrappedTurn(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", fmt.Errorf("%w: empty response", clnkr.ErrInvalidJSON)
+		return "", fmt.Errorf("%w: empty response", protocol.ErrInvalidJSON)
 	}
 
 	var envFields map[string]json.RawMessage
 	dec := json.NewDecoder(strings.NewReader(trimmed))
 	if err := dec.Decode(&envFields); err != nil {
-		return "", fmt.Errorf("%w: %v", clnkr.ErrInvalidJSON, err)
+		return "", fmt.Errorf("%w: %v", protocol.ErrInvalidJSON, err)
 	}
 	if err := ensureSingleJSONObject(dec); err != nil {
-		return "", fmt.Errorf("%w: %v", clnkr.ErrInvalidJSON, err)
+		return "", fmt.Errorf("%w: %v", protocol.ErrInvalidJSON, err)
 	}
 
 	turnRaw, ok := envFields["turn"]
 	if !ok {
 		return "", fmt.Errorf(
 			"%w: missing required structured output field %q",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			"turn",
 		)
 	}
@@ -302,7 +272,7 @@ func extractWrappedTurn(raw string) (string, error) {
 			if field != "turn" {
 				return "", fmt.Errorf(
 					"%w: unknown structured output field %q",
-					clnkr.ErrInvalidJSON,
+					protocol.ErrInvalidJSON,
 					field,
 				)
 			}
@@ -313,14 +283,14 @@ func extractWrappedTurn(raw string) (string, error) {
 	if err := json.Unmarshal(turnRaw, &turnFields); err != nil {
 		return "", fmt.Errorf(
 			"%w: structured output field %q must be object",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			"turn",
 		)
 	}
 	if turnFields == nil {
 		return "", fmt.Errorf(
 			"%w: structured output field %q must be object",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			"turn",
 		)
 	}
@@ -330,7 +300,7 @@ func extractWrappedTurn(raw string) (string, error) {
 func validateWrappedTurnShape(raw string) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
-		return fmt.Errorf("%w: %v", clnkr.ErrInvalidJSON, err)
+		return fmt.Errorf("%w: %v", protocol.ErrInvalidJSON, err)
 	}
 	turnType, err := stringField(fields, "type", "type")
 	if err != nil {
@@ -373,7 +343,7 @@ func validateActShape(fields map[string]json.RawMessage) error {
 	if len(commands) == 0 {
 		return fmt.Errorf(
 			"%w: structured output field %q must contain at least 1 item",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			"bash.commands",
 		)
 	}
@@ -451,7 +421,7 @@ func validateDoneShape(fields map[string]json.RawMessage) error {
 	if string(rawChecks) == "null" {
 		return fmt.Errorf(
 			"%w: structured output field %q must be array",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			"verification.checks",
 		)
 	}
@@ -463,7 +433,7 @@ func requiredField(fields map[string]json.RawMessage, key, label string) (json.R
 	if !ok {
 		return nil, fmt.Errorf(
 			"%w: missing required structured output field %q",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			label,
 		)
 	}
@@ -479,7 +449,7 @@ func stringField(fields map[string]json.RawMessage, key, label string) (string, 
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return "", fmt.Errorf(
 			"%w: structured output field %q must be string",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			label,
 		)
 	}
@@ -498,7 +468,7 @@ func nullableStringField(fields map[string]json.RawMessage, key, label string) e
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return fmt.Errorf(
 			"%w: structured output field %q must be string or null",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			label,
 		)
 	}
@@ -521,14 +491,14 @@ func objectValue(raw json.RawMessage, field string) (map[string]json.RawMessage,
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, fmt.Errorf(
 			"%w: structured output field %q must be object",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			field,
 		)
 	}
 	if fields == nil {
 		return nil, fmt.Errorf(
 			"%w: structured output field %q must be object",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			field,
 		)
 	}
@@ -547,7 +517,7 @@ func rawArrayField(
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return nil, fmt.Errorf(
 			"%w: structured output field %q must be array",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			label,
 		)
 	}
@@ -562,7 +532,7 @@ func stringArrayField(fields map[string]json.RawMessage, key, label string) erro
 	if string(raw) == "null" {
 		return fmt.Errorf(
 			"%w: structured output field %q must be array of strings",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			label,
 		)
 	}
@@ -570,7 +540,7 @@ func stringArrayField(fields map[string]json.RawMessage, key, label string) erro
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return fmt.Errorf(
 			"%w: structured output field %q must be array of strings",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			label,
 		)
 	}
@@ -580,40 +550,47 @@ func stringArrayField(fields map[string]json.RawMessage, key, label string) erro
 func rejectNonNullField(fields map[string]json.RawMessage, field, detail string) error {
 	raw, ok := fields[field]
 	if ok && string(raw) != "null" {
-		return fmt.Errorf("%w: %s", clnkr.ErrInvalidJSON, detail)
+		return fmt.Errorf("%w: %s", protocol.ErrInvalidJSON, detail)
 	}
 	return nil
 }
 
-func turnFromProviderPayload(payload wireTurnPayload) (clnkr.Turn, error) {
+func turnFromProviderPayload(payload wireTurnPayload) (protocol.Turn, error) {
+	if payload.Type != "clarify" && payload.Choices != nil {
+		return nil, fmt.Errorf("%w: choices requires a clarify turn", protocol.ErrInvalidJSON)
+	}
 	switch payload.Type {
 	case "act":
 		if payload.Bash == nil || len(payload.Bash.Commands) == 0 {
-			return nil, clnkr.ErrMissingCommand
+			return nil, protocol.ErrMissingCommand
 		}
-		actions := make([]clnkr.BashAction, 0, len(payload.Bash.Commands))
+		actions := make([]protocol.BashAction, 0, len(payload.Bash.Commands))
 		for _, command := range payload.Bash.Commands {
 			if strings.TrimSpace(command.Command) == "" {
-				return nil, clnkr.ErrMissingCommand
+				return nil, protocol.ErrMissingCommand
 			}
-			action := clnkr.BashAction{Command: command.Command}
+			action := protocol.BashAction{Command: command.Command}
 			if command.Workdir != nil {
 				action.Workdir = *command.Workdir
 			}
 			actions = append(actions, action)
 		}
-		return &clnkr.ActTurn{
-			Bash:      clnkr.BashBatch{Commands: actions},
+		return &protocol.ActTurn{
+			Bash:      protocol.BashBatch{Commands: actions},
 			Reasoning: payload.Reasoning,
 		}, nil
 	case "clarify":
-		if payload.Question == "" {
-			return nil, clnkr.ErrEmptyClarify
+		if strings.TrimSpace(payload.Question) == "" {
+			return nil, protocol.ErrEmptyClarify
 		}
-		return &clnkr.ClarifyTurn{Question: payload.Question, Reasoning: payload.Reasoning}, nil
+		return &protocol.ClarifyTurn{
+			Question:  payload.Question,
+			Choices:   protocol.ParseChoices(payload.Choices, normalizeHumanText),
+			Reasoning: payload.Reasoning,
+		}, nil
 	case "done":
 		if payload.Summary == "" {
-			return nil, clnkr.ErrEmptySummary
+			return nil, protocol.ErrEmptySummary
 		}
 		verification, err := providerCompletionVerification(
 			payload.Verification,
@@ -622,87 +599,38 @@ func turnFromProviderPayload(payload wireTurnPayload) (clnkr.Turn, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &clnkr.DoneTurn{
+		return &protocol.DoneTurn{
 			Summary:      payload.Summary,
 			Verification: verification,
 			KnownRisks:   cloneStrings(payload.KnownRisks),
 			Reasoning:    payload.Reasoning,
 		}, nil
 	case "":
-		return nil, fmt.Errorf("%w: missing type field", clnkr.ErrUnknownTurnType)
+		return nil, fmt.Errorf("%w: missing type field", protocol.ErrUnknownTurnType)
 	default:
-		return nil, fmt.Errorf("%w: %q", clnkr.ErrUnknownTurnType, payload.Type)
+		return nil, fmt.Errorf("%w: %q", protocol.ErrUnknownTurnType, payload.Type)
 	}
 }
 
 func providerCompletionVerification(
-	raw *wireVerification,
+	raw *protocol.CompletionVerification,
 	knownRisks []string,
-) (clnkr.CompletionVerification, error) {
+) (protocol.CompletionVerification, error) {
 	if raw == nil {
-		return clnkr.CompletionVerification{}, fmt.Errorf(
+		return protocol.CompletionVerification{}, fmt.Errorf(
 			"%w: missing required field %q",
-			clnkr.ErrInvalidJSON,
+			protocol.ErrInvalidJSON,
 			"verification",
 		)
 	}
-	status := clnkr.VerificationStatus(strings.TrimSpace(raw.Status))
-	switch status {
-	case clnkr.VerificationVerified,
-		clnkr.VerificationPartiallyVerified,
-		clnkr.VerificationNotVerified:
-	default:
-		return clnkr.CompletionVerification{}, fmt.Errorf(
-			"%w: invalid verification status %q",
-			clnkr.ErrInvalidJSON,
-			raw.Status,
-		)
+	raw.Status = protocol.VerificationStatus(strings.TrimSpace(string(raw.Status)))
+	if err := protocol.ValidateDoneVerification(*raw, knownRisks); err != nil {
+		return protocol.CompletionVerification{}, err
 	}
-	checks := make([]clnkr.VerificationCheck, 0, len(raw.Checks))
-	for i, check := range raw.Checks {
-		if strings.TrimSpace(check.Command) == "" {
-			return clnkr.CompletionVerification{}, fmt.Errorf(
-				"%w: verification.checks[%d].command must be non-empty",
-				clnkr.ErrInvalidJSON,
-				i,
-			)
-		}
-		if strings.TrimSpace(check.Outcome) == "" {
-			return clnkr.CompletionVerification{}, fmt.Errorf(
-				"%w: verification.checks[%d].outcome must be non-empty",
-				clnkr.ErrInvalidJSON,
-				i,
-			)
-		}
-		if strings.TrimSpace(check.Evidence) == "" {
-			return clnkr.CompletionVerification{}, fmt.Errorf(
-				"%w: verification.checks[%d].evidence must be non-empty",
-				clnkr.ErrInvalidJSON,
-				i,
-			)
-		}
-		checks = append(checks, clnkr.VerificationCheck{
-			Command:  check.Command,
-			Outcome:  check.Outcome,
-			Evidence: check.Evidence,
-		})
-	}
-	if status == clnkr.VerificationVerified && len(checks) == 0 {
-		return clnkr.CompletionVerification{}, fmt.Errorf(
-			"%w: verified done requires at least one verification check",
-			clnkr.ErrInvalidJSON,
-		)
-	}
-	if status == clnkr.VerificationPartiallyVerified && len(knownRisks) == 0 {
-		return clnkr.CompletionVerification{}, fmt.Errorf(
-			"%w: partially verified done requires at least one known risk",
-			clnkr.ErrInvalidJSON,
-		)
-	}
-	return clnkr.CompletionVerification{Status: status, Checks: checks}, nil
+	return *raw, nil
 }
 
-func providerJSON(turn clnkr.Turn) (string, error) {
+func providerJSON(turn protocol.Turn) (string, error) {
 	env, err := wrappedEnvelope(turn)
 	if err != nil {
 		return "", err
@@ -714,69 +642,56 @@ func providerJSON(turn clnkr.Turn) (string, error) {
 	return string(body), nil
 }
 
-func wrappedEnvelope(turn clnkr.Turn) (wireEnvelope, error) {
-	switch v := turn.(type) {
-	case clnkr.ActTurn:
-		return wireEnvelope{
-			Turn: wireTurn{
-				Type:      "act",
-				Bash:      &wireBash{Commands: wireCommands(v.Bash.Commands)},
-				Question:  nil,
-				Summary:   nil,
-				Reasoning: nullableString(v.Reasoning),
-			},
-		}, nil
-	case *clnkr.ActTurn:
+func wrappedEnvelope(turn protocol.Turn) (wireEnvelope, error) {
+	var out wireTurn
+	switch v := protocol.TurnPointer(turn).(type) {
+	case *protocol.ActTurn:
 		if v == nil {
 			return wireEnvelope{}, fmt.Errorf(
 				"provider turn json: %w: nil *ActTurn",
 				errUnsupportedTurn,
 			)
 		}
-		return wrappedEnvelope(*v)
-	case clnkr.ClarifyTurn:
-		return wireEnvelope{
-			Turn: wireTurn{
-				Type:      "clarify",
-				Bash:      nil,
-				Question:  v.Question,
-				Summary:   nil,
-				Reasoning: nullableString(v.Reasoning),
-			},
-		}, nil
-	case *clnkr.ClarifyTurn:
+		out = wireTurn{
+			Type:      "act",
+			Bash:      &wireBash{Commands: wireCommands(v.Bash.Commands)},
+			Reasoning: nullableString(v.Reasoning),
+		}
+	case *protocol.ClarifyTurn:
 		if v == nil {
 			return wireEnvelope{}, fmt.Errorf(
 				"provider turn json: %w: nil *ClarifyTurn",
 				errUnsupportedTurn,
 			)
 		}
-		return wrappedEnvelope(*v)
-	case clnkr.DoneTurn:
-		return wireEnvelope{
-			Turn: wireTurn{
-				Type:         "done",
-				Bash:         nil,
-				Question:     nil,
-				Summary:      v.Summary,
-				Verification: wireCompletionVerification(v.Verification),
-				KnownRisks:   cloneStrings(v.KnownRisks),
-				Reasoning:    nullableString(v.Reasoning),
-			},
-		}, nil
-	case *clnkr.DoneTurn:
+		out = wireTurn{
+			Type:      "clarify",
+			Question:  v.Question,
+			Choices:   v.Choices,
+			Reasoning: nullableString(v.Reasoning),
+		}
+	case *protocol.DoneTurn:
 		if v == nil {
 			return wireEnvelope{}, fmt.Errorf(
 				"provider turn json: %w: nil *DoneTurn",
 				errUnsupportedTurn,
 			)
 		}
-		return wrappedEnvelope(*v)
+		verification := v.Verification
+		verification.Checks = append([]protocol.VerificationCheck{}, verification.Checks...)
+		out = wireTurn{
+			Type:         "done",
+			Summary:      v.Summary,
+			Verification: &verification,
+			KnownRisks:   cloneStrings(v.KnownRisks),
+			Reasoning:    nullableString(v.Reasoning),
+		}
 	case nil:
 		return wireEnvelope{}, fmt.Errorf("provider turn json: %w: nil turn", errUnsupportedTurn)
 	default:
 		return wireEnvelope{}, fmt.Errorf("provider turn json: %w: %T", errUnsupportedTurn, turn)
 	}
+	return wireEnvelope{Turn: out}, nil
 }
 
 func cloneStrings(values []string) []string {
@@ -786,22 +701,7 @@ func cloneStrings(values []string) []string {
 	return append([]string{}, values...)
 }
 
-func wireCompletionVerification(verification clnkr.CompletionVerification) *wireVerification {
-	checks := make([]wireCheck, 0, len(verification.Checks))
-	for _, check := range verification.Checks {
-		checks = append(checks, wireCheck{
-			Command:  check.Command,
-			Outcome:  check.Outcome,
-			Evidence: check.Evidence,
-		})
-	}
-	return &wireVerification{
-		Status: string(verification.Status),
-		Checks: checks,
-	}
-}
-
-func wireCommands(commands []clnkr.BashAction) []wireCommand {
+func wireCommands(commands []protocol.BashAction) []wireCommand {
 	wire := make([]wireCommand, 0, len(commands))
 	for _, command := range commands {
 		wire = append(wire, wireCommand{

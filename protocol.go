@@ -4,101 +4,48 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
 )
 
 // Turn is a sealed interface for structured model turns.
-type Turn interface{ turn() }
+type Turn = protocol.Turn
+type BashAction = protocol.BashAction
+type BashBatch = protocol.BashBatch
+type ActTurn = protocol.ActTurn
+type ClarifyTurn = protocol.ClarifyTurn
+type DoneTurn = protocol.DoneTurn
+type VerificationStatus = protocol.VerificationStatus
+type CompletionVerification = protocol.CompletionVerification
+type VerificationCheck = protocol.VerificationCheck
 
-type BashAction struct {
-	ID      string `json:"-"`
-	Command string `json:"command"`
-	Workdir string `json:"workdir,omitempty"`
+// Usage tracks token consumption for a single LLM call.
+type Usage = protocol.Usage
+
+// Response captures one model reply.
+// On success Turn is non-nil and ProtocolErr is nil.
+// On protocol failure Raw preserves the provider's original assistant text.
+type Response = protocol.Response
+
+const VerificationVerified = protocol.VerificationVerified
+const VerificationPartiallyVerified = protocol.VerificationPartiallyVerified
+const VerificationNotVerified = protocol.VerificationNotVerified
+
+var ErrInvalidJSON = protocol.ErrInvalidJSON
+var ErrMissingCommand = protocol.ErrMissingCommand
+var ErrEmptyClarify = protocol.ErrEmptyClarify
+var ErrEmptySummary = protocol.ErrEmptySummary
+var ErrUnknownTurnType = protocol.ErrUnknownTurnType
+var ErrContextLengthExceeded = protocol.ErrContextLengthExceeded
+
+// ParseTurn validates an exact canonical turn without recovery or prose extraction.
+func ParseTurn(raw string) (Turn, error) { return protocol.ParseTurn(raw) }
+
+// CanonicalTurnJSON marshals a validated turn into the canonical transcript form.
+func CanonicalTurnJSON(turn Turn) (string, error) { return protocol.CanonicalTurnJSON(turn) }
+func turnName(turn Turn) string {
+	return strings.Replace(fmt.Sprintf("%T", turn), "protocol.", "clnkr.", 1)
 }
-
-type BashBatch struct {
-	Commands []BashAction `json:"commands"`
-}
-
-type ActTurn struct {
-	Bash      BashBatch `json:"bash"`
-	Reasoning string    `json:"reasoning,omitempty"`
-}
-
-type ClarifyTurn struct {
-	Question  string `json:"question"`
-	Reasoning string `json:"reasoning,omitempty"`
-}
-
-type DoneTurn struct {
-	Summary      string                 `json:"summary"`
-	Verification CompletionVerification `json:"verification"`
-	KnownRisks   []string               `json:"known_risks"`
-	Reasoning    string                 `json:"reasoning,omitempty"`
-}
-
-type VerificationStatus string
-
-const (
-	VerificationVerified          VerificationStatus = "verified"
-	VerificationPartiallyVerified VerificationStatus = "partially_verified"
-	VerificationNotVerified       VerificationStatus = "not_verified"
-)
-
-type CompletionVerification struct {
-	Status VerificationStatus  `json:"status"`
-	Checks []VerificationCheck `json:"checks"`
-}
-
-type VerificationCheck struct {
-	Command  string `json:"command"`
-	Outcome  string `json:"outcome"`
-	Evidence string `json:"evidence"`
-}
-
-func (ActTurn) turn()     {}
-func (ClarifyTurn) turn() {}
-func (DoneTurn) turn()    {}
-
-func turnPointer(turn Turn) Turn {
-	switch v := turn.(type) {
-	case ActTurn:
-		return &v
-	case ClarifyTurn:
-		return &v
-	case DoneTurn:
-		return &v
-	default:
-		return turn
-	}
-}
-
-type jsonEnvelope struct {
-	Type         string                  `json:"type"`
-	Bash         *jsonBashEnvelope       `json:"bash,omitempty"`
-	Question     string                  `json:"question,omitempty"`
-	Summary      string                  `json:"summary,omitempty"`
-	Verification *CompletionVerification `json:"verification,omitempty"`
-	KnownRisks   any                     `json:"known_risks,omitempty"`
-	Reasoning    string                  `json:"reasoning,omitempty"`
-}
-
-type jsonBashEnvelope struct {
-	Commands []jsonCommand `json:"commands"`
-}
-
-type jsonCommand struct {
-	Command string  `json:"command"`
-	Workdir *string `json:"workdir"`
-}
-
-var (
-	ErrInvalidJSON           = errors.New("invalid JSON")
-	ErrMissingCommand        = errors.New("act turn requires at least one command")
-	ErrEmptyClarify          = errors.New("clarify turn requires non-empty question")
-	ErrEmptySummary          = errors.New("done turn requires non-empty summary")
-	ErrUnknownTurnType       = errors.New("unknown turn type")
-	ErrContextLengthExceeded = errors.New("context length exceeded")
-)
 
 const protocolActExample = `{"type":"act","bash":{"commands":[{"command":"...","workdir":null}]}}`
 

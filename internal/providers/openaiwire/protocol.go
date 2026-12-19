@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
+	"github.com/clnkr-ai/clnkr/internal/core/transcript"
 	"github.com/clnkr-ai/clnkr/internal/providers/actwire"
 )
 
@@ -17,28 +18,28 @@ func UnattendedRequestSchema() map[string]any {
 	return actwire.UnattendedRequestSchema()
 }
 
-func FinalTurnSchema() map[string]any {
-	return actwire.FinalTurnSchema()
+func FinalTurnSchema(suggest bool) map[string]any {
+	return actwire.FinalTurnSchema(suggest)
 }
 
 func DoneOnlySchema() map[string]any {
 	return actwire.DoneOnlySchema()
 }
 
-func NormalizeMessagesForProvider(messages []clnkr.Message) []clnkr.Message {
+func NormalizeMessagesForProvider(messages []transcript.Message) []transcript.Message {
 	return actwire.NormalizeMessagesForProvider(messages)
 }
 
-func ParseProviderTurn(raw string) (clnkr.Turn, error) {
+func ParseProviderTurn(raw string) (protocol.Turn, error) {
 	return actwire.ParseProviderTurn(raw)
 }
 
-func ParseChatCompletionTurn(raw string) (clnkr.Turn, error) {
+func ParseChatCompletionTurn(raw string) (protocol.Turn, error) {
 	turn, err := actwire.ParseProviderTurn(raw)
 	if err == nil {
 		return turn, nil
 	}
-	if canonical, canonicalErr := clnkr.ParseTurn(raw); canonicalErr == nil {
+	if canonical, canonicalErr := protocol.ParseTurn(raw); canonicalErr == nil {
 		return canonical, nil
 	}
 	return nil, err

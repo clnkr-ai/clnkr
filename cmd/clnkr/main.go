@@ -198,7 +198,6 @@ func runDriverPrompt(
 		driver:   driver,
 		reader:   reader,
 		eventLog: eventLog,
-		stopWait: stopModelWait,
 	}
 	for {
 		select {
@@ -218,7 +217,6 @@ type terminalRun struct {
 	driver     *clnkrapp.Driver
 	reader     replyReader
 	eventLog   io.Writer
-	stopWait   func()
 	pendingErr error
 }
 
@@ -240,7 +238,6 @@ func (r *terminalRun) drain(ctx context.Context, runErr error) error {
 }
 
 func (r *terminalRun) handle(ctx context.Context, event clnkrapp.DriverEvent) error {
-	r.stopWait()
 	if eventErr, ok := event.(clnkrapp.EventError); ok {
 		r.pendingErr = eventErr.Err
 		return nil
@@ -495,8 +492,9 @@ type notifyOptions struct {
 
 func installAgentNotify(agent *clnkr.Agent, modelWait **modelWaitIndicator, opts notifyOptions) {
 	agent.Notify = func(e clnkr.Event) {
-		updateModelWaitForAgentEvent(*modelWait, e)
 		switch e := e.(type) {
+		case clnkr.EventModelQueryStart, clnkr.EventModelQueryDone:
+			updateModelWaitForAgentEvent(*modelWait, e)
 		case clnkr.EventResponse:
 			handleResponseEvent(e, opts)
 		case clnkr.EventCommandStart:
