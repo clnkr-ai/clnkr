@@ -143,6 +143,13 @@ clarify turns unanswered.
 when configured by the driver, is handled by **RunWithPolicy** after a failed
 step so the original user prompt is not appended a second time.
 
+The agent sends **EventModelQueryStart** before each model call and
+**EventModelQueryDone** when the call returns, before the agent records the
+result. HTTP retries inside the adapter share one pair of events. When the
+agent retries a query after compaction, the retry gets its own pair. The
+terminal uses these events to time the wait indicator. The event log and
+**clnkrd** JSONL stream omit them.
+
 The frontend boundary is **Driver** versus command adapters. **Driver**
 coordinates frontend interaction around **RunWithPolicy** by turning approval
 and clarify policy hooks into frontend events and accepting replies. It does
@@ -174,12 +181,20 @@ Every accepted model response is a **turn**. There are three turn types:
 : Ask the host to run one or more bash actions.
 
 **clarify**
-: Ask the user a non-empty question. Policies that can answer clarification
-append the reply and continue the run; policies that cannot answer stop.
+: Ask the user a non-empty question. If the policy supplies an answer, the
+agent appends it and continues. Otherwise the run stops.
 
 **done**
 : Summarize completion with structured verification evidence and stop the run
 successfully.
+
+Go callers can enable **SuggestedReplies** on the Responses model. The
+clarification schema then requires a **choices** array. An empty array
+means the question has no suggested replies. The parser ignores unusable
+entries, trims whitespace and keeps the first occurrence of each reply.
+Missing or malformed suggestions do not invalidate a question. The agent
+stores suggestions with the assistant's question for replay. Only the
+submitted answer becomes a user message. Other turn types reject **choices**.
 
 An **act** turn contains a **bash batch**. Each **bash action** contains a shell
 command and a nullable working directory in canonical JSON. **Max steps** is
@@ -339,6 +354,18 @@ not survive cancellation while they remain in that process group.
 # PROVIDER BOUNDARY
 
 clnkr treats provider APIs as adapters around one internal protocol.
+
+The root Go package exposes **NewResponsesModel** for applications that
+supply their own endpoint, credentials and prompt. The constructor and the
+CLI share the Responses adapter and provider request validation. The adapter
+translates provider JSON into the turn types in **internal/core/protocol**.
+Applications use the public names in **clnkr**. See **clnkr**(3).
+
+All three adapters accept response bodies up to 1 MiB (1,048,576 bytes).
+They read at most one extra byte to detect an oversized response. A read
+failure or excess byte ends the request before the adapter parses the body
+or retries an HTTP error. A valid command at the start of an oversized
+response cannot run.
 
 Provider resolution is split. **cmd/internal/providerconfig** owns CLI
 inputs: flag/env precedence, **CLNKR_** names, API key lookup, base URL parsing,

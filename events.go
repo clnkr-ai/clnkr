@@ -3,6 +3,15 @@ package clnkr
 // Event is a sealed interface for agent events.
 type Event interface{ event() }
 
+// EventModelQueryStart fires immediately before a model call.
+type EventModelQueryStart struct{}
+
+// EventModelQueryDone fires when the call returns, including on error.
+type EventModelQueryDone struct{}
+
+func (EventModelQueryStart) event() {}
+func (EventModelQueryDone) event()  {}
+
 // EventResponse fires when the model returns a valid structured turn.
 type EventResponse struct {
 	Turn  Turn

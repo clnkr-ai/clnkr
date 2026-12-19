@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/responsebody"
 	"github.com/clnkr-ai/clnkr/internal/providers/openaiwire"
 )
 
@@ -86,9 +86,8 @@ type response struct {
 }
 
 const (
-	maxResponseBytes = 1 << 20 // 1MB
-	maxAttempts      = 5
-	baseRetryDelay   = time.Second
+	maxAttempts    = 5
+	baseRetryDelay = time.Second
 )
 
 // extractErrorMessage pulls the message from an API error response body.
@@ -240,7 +239,7 @@ func (m *Model) doRequest(ctx context.Context, body []byte) ([]byte, int, string
 	}
 	defer resp.Body.Close() //nolint:errcheck // best-effort cleanup
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	respBody, err := responsebody.ReadResponseBody(resp.Body)
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("read response: %w", err)
 	}

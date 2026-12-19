@@ -109,6 +109,28 @@ fi
 
 rm -rf cmd/internal/other
 
+mkdir -p internal/providers/openairesponses internal/session
+echo "package session" > internal/session/session.go
+cat > internal/providers/openairesponses/model.go <<'GO'
+package openairesponses
+import _ "example.test/clnkr/internal/providers/providerconfig"
+GO
+cat > responses.go <<'GO'
+package clnkr
+import _ "example.test/clnkr/internal/providers/openairesponses"
+GO
+./check-architecture-imports.sh
+
+sed 's/openairesponses/openai/' responses.go > sibling.go
+echo 'package openai
+import _ "example.test/clnkr/internal/providers/providerconfig"' > internal/providers/openai/config.go
+if output="$(./check-architecture-imports.sh 2>&1)"; then
+  echo "unexpected sibling access" >&2
+  exit 1
+fi
+[[ "$output" == *"root may import only"* && "$output" == *"only the Responses adapter"* ]]
+rm sibling.go internal/providers/openai/config.go
+
 mkdir -p cmd/clnkr internal/session
 cat > internal/session/session.go <<'GO'
 package session

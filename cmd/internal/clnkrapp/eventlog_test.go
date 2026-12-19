@@ -284,3 +284,12 @@ func decodePayload(t *testing.T, entry eventLogEntry, v any) {
 		t.Fatalf("decode %s payload: %v", entry.Type, err)
 	}
 }
+
+func TestWriteEventLogSkipsModelQueryEvents(t *testing.T) {
+	var out bytes.Buffer
+	for _, event := range []clnkr.Event{clnkr.EventModelQueryStart{}, clnkr.EventModelQueryDone{}} {
+		if err := WriteEventLog(&out, event); err != nil || out.Len() != 0 {
+			t.Fatal(err, out.String())
+		}
+	}
+}

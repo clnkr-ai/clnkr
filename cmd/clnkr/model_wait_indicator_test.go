@@ -181,12 +181,21 @@ func TestUpdateModelWaitForAgentEventStartsAndStops(t *testing.T) {
 		func() time.Time { return time.Unix(0, 0) },
 	)
 
-	updateModelWaitForAgentEvent(indicator, clnkr.EventDebug{Message: modelWaitQueryDebugMessage})
+	updateModelWaitForAgentEvent(indicator, clnkr.EventDebug{Message: "querying model..."})
+	if indicator.done != nil {
+		t.Fatal("debug started wait")
+	}
+	updateModelWaitForAgentEvent(indicator, clnkr.EventModelQueryStart{})
 	waitForOutput(t, out, "waiting for model")
 	updateModelWaitForAgentEvent(indicator, clnkr.EventResponse{Turn: &clnkr.DoneTurn{}})
+	updateModelWaitForAgentEvent(indicator, clnkr.EventDebug{Message: "unrelated"})
+	if indicator.done == nil {
+		t.Fatal("unrelated event stopped wait")
+	}
+	updateModelWaitForAgentEvent(indicator, clnkr.EventModelQueryDone{})
 
 	if !strings.HasSuffix(out.String(), "\r\x1b[2K") {
-		t.Fatalf("output = %q, want clear after response event", out.String())
+		t.Fatalf("output = %q, want clear after query done", out.String())
 	}
 }
 

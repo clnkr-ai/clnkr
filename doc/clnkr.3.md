@@ -19,10 +19,9 @@ Package **clnkr** exposes the agent loop used by **clnkr**(1). It is the
 public Go import surface for callers that want to embed clnkr in another
 frontend, test harness, or orchestration process.
 
-The package is a loop kernel, not a full provider SDK. Provider adapters live
-under **internal/** and are not importable. External callers provide a
-**Model** implementation that returns clnkr turns, and an **Executor**
-implementation that runs commands and returns structured command results.
+Use **NewResponsesModel** for the OpenAI Responses API or supply your own
+**Model**. Choose an **Executor** to run commands and return structured
+results. **Agent.Run** approves commands without asking the user.
 
 Use **Agent.Run** for unattended execution. Use **Agent.RunWithPolicy** when a
 frontend needs approval or clarification hooks while preserving the run loop's
@@ -38,6 +37,39 @@ turn loops.
 **Model**
 : Interface for model adapters. **Query** receives transcript messages and
 returns a **Response**.
+
+**NewResponsesModel**(*opts*)
+: Returns a **Model** and an error. The constructor validates the configuration
+without contacting the server. The model uses native Bash tool calls.
+Set **Agent.ActProtocol** to **ActProtocolToolCalls** so the agent gives the
+model matching instructions after a protocol error.
+
+**ResponsesOptions**
+: Supply an absolute HTTP or HTTPS **BaseURL**, a **Model** name, the
+**APIKey** and a **SystemPrompt**. The adapter appends **/responses** to
+the base path. The caller chooses the destination and supplies credentials.
+The constructor reads no CLI flags or environment settings.
+
+**ResponsesOptions.ReasoningEffort**
+: Uses the same model and effort checks as the CLI. Leave this field empty
+or set it to **auto** to omit the effort from requests.
+
+**ResponsesOptions.SuggestedReplies**
+: Set this field to true to request suggested replies with a clarification
+question. Read **ClarifyTurn.Choices** from **EventResponse.Turn**.
+The question remains valid when the model supplies no usable suggestions.
+**RunPolicy.Clarify** receives the question alone.
+
+**FinalSummaryModel**
+: The Responses model also implements **QueryFinal**. At the step limit
+the agent uses this method to request a **done** turn without tools.
+
+**Agent.Notify**
+: Set this callback to receive typed events. **EventModelQueryStart** and
+**EventModelQueryDone** bracket each agent call to **Query** or **QueryFinal**.
+The second event means the call returned, even on error or cancellation.
+**EventResponse** carries a valid model turn. The policy can still reject
+a command or a completion.
 
 **Executor**
 : Interface for command runners. **Execute** receives a command and working
@@ -110,34 +142,38 @@ Run **go doc github.com/clnkr-ai/clnkr** for the complete exported API.
 
 # EXAMPLE
 
+This example connects an agent to a Responses server. The caller supplies
+the executor and a function that displays the question and suggested replies.
+If **Run** returns **ErrClarificationNeeded**, call **Run** again on the same
+agent with the user's answer.
+
 ```go
-package main
+package assistant
 
-import (
-	"context"
-	"errors"
-	"log"
+import "github.com/clnkr-ai/clnkr"
 
-	"github.com/clnkr-ai/clnkr"
-)
-
-type model struct{}
-
-func (model) Query(context.Context, []clnkr.Message) (clnkr.Response, error) {
-	return clnkr.Response{
-		Turn: clnkr.DoneTurn{Summary: "no model wired"},
-	}, nil
-}
-
-func main() {
-	agent := clnkr.NewAgent(model{}, &clnkr.ShellExecutor{}, ".")
-	if err := agent.Run(context.Background(), "check status"); err != nil {
-		if errors.Is(err, clnkr.ErrClarificationNeeded) {
-			log.Print("model asked for clarification")
-			return
-		}
-		log.Fatal(err)
+func NewAgent(base, key, name, prompt string, exec clnkr.Executor,
+	show func(string, []string)) (*clnkr.Agent, error) {
+	model, err := clnkr.NewResponsesModel(clnkr.ResponsesOptions{
+		BaseURL:          base,
+		APIKey:           key,
+		Model:            name,
+		SystemPrompt:     prompt,
+		SuggestedReplies: true,
+	})
+	if err != nil {
+		return nil, err
 	}
+	agent := clnkr.NewAgent(model, exec, ".")
+	agent.ActProtocol = clnkr.ActProtocolToolCalls
+	agent.Notify = func(event clnkr.Event) {
+		if response, ok := event.(clnkr.EventResponse); ok {
+			if turn, ok := response.Turn.(*clnkr.ClarifyTurn); ok {
+				show(turn.Question, turn.Choices)
+			}
+		}
+	}
+	return agent, nil
 }
 ```
 

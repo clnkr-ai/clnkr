@@ -618,6 +618,8 @@ func TestRunWithPolicyOptionsBackstopsStepLimitSummaryContextLength(t *testing.T
 	policy := &scriptedPolicy{decisions: []ActDecision{{Kind: ActDecisionApprove}}}
 	agent := NewAgent(model, executor, "/tmp")
 	agent.MaxSteps = 1
+	notify, events := collectEvents()
+	agent.Notify = notify
 	backstopCalls := 0
 
 	err := agent.RunWithPolicyOptions(
@@ -634,6 +636,12 @@ func TestRunWithPolicyOptionsBackstopsStepLimitSummaryContextLength(t *testing.T
 	)
 	if err != nil {
 		t.Fatalf("RunWithPolicyOptions: %v", err)
+	}
+	assertQueryPairs(t, *events, 3)
+	got := strings.Join(debugMessages(*events), "\n")
+	if !strings.Contains(got, "parsed turn: *clnkr.ActTurn") ||
+		!strings.Contains(got, "final response turn: *clnkr.DoneTurn") {
+		t.Error(got)
 	}
 	if backstopCalls != 1 {
 		t.Fatalf("backstop calls = %d, want 1", backstopCalls)
@@ -1263,7 +1271,7 @@ func TestAgentPublicAPIGuards(t *testing.T) {
 			if err := bad.RequestStepLimitSummary(
 				context.Background(),
 			); err == nil ||
-				!strings.Contains(err.Error(), "expected done turn") {
+				!strings.Contains(err.Error(), "expected done turn, got *clnkr.ActTurn") {
 				t.Fatalf("bad final error = %v", err)
 			}
 		},
@@ -1686,4 +1694,45 @@ func decodeCommandPayload(t *testing.T, raw string) commandPayload {
 		t.Fatalf("payload is not JSON: %v\n%s", err, raw)
 	}
 	return payload
+}
+
+func assertQueryPairs(t *testing.T, events []Event, want int) {
+	t.Helper()
+	for i, event := range events {
+		switch event.(type) {
+		case EventModelQueryStart:
+			if i+1 == len(events) || events[i+1] != (EventModelQueryDone{}) {
+				t.Fatalf("unmatched start: %#v", events)
+			}
+			want--
+		case EventModelQueryDone:
+			if i == 0 || events[i-1] != (EventModelQueryStart{}) {
+				t.Fatalf("unmatched done: %#v", events)
+			}
+		}
+	}
+	if want != 0 {
+		t.Fatalf("query count differs by %d: %#v", want, events)
+	}
+}
+func TestModelQueryEvents(t *testing.T) {
+	for _, model := range []Model{
+		&fakeModel{errs: []error{context.Canceled}},
+		&fakeModel{errs: []error{errors.New("network")}},
+		&fakeModel{responses: []Response{{ProtocolErr: ErrInvalidJSON}}},
+		&fakeModel{responses: []Response{{Turn: verifiedDone("ok")}}},
+		&fakeFinalModel{fakeModel: fakeModel{responses: []Response{{Turn: verifiedDone("ok")}}}},
+	} {
+		a := NewAgent(model, &fakeExecutor{}, "/tmp")
+		notify, events := collectEvents()
+		a.Notify = notify
+		if f, ok := model.(*fakeFinalModel); ok {
+			if err := a.RequestStepLimitSummary(t.Context()); err != nil || !f.finalCalled {
+				t.Fatal(err)
+			}
+		} else {
+			_, _ = a.Step(t.Context())
+		}
+		assertQueryPairs(t, *events, 1)
+	}
 }

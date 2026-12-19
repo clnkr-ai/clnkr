@@ -1356,7 +1356,7 @@ func TestRunPromptLoopPrefersBufferedReplyInputFailure(t *testing.T) {
 	reader := &lineReader{lines: make(chan lineResult, 1)}
 	reader.lines <- lineResult{err: &terminalInputError{err: inputErr}}
 	close(reader.lines)
-	terminal := terminalRun{driver: driver, reader: reader, stopWait: func() {}}
+	terminal := terminalRun{driver: driver, reader: reader}
 	err := terminal.drain(context.Background(), runErr)
 	if !errors.Is(err, inputErr) || !isTerminalInputError(err) {
 		t.Fatalf("drain error = %v, want buffered reply input failure over %v", err, runErr)

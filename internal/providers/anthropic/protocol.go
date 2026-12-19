@@ -14,7 +14,7 @@ func unattendedRequestSchema() map[string]any {
 }
 
 func finalTurnSchema() map[string]any {
-	return actwire.FinalTurnSchema()
+	return actwire.FinalTurnSchema(false)
 }
 
 func doneOnlySchema() map[string]any {

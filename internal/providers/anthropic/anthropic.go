@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/clnkr-ai/clnkr"
+	"github.com/clnkr-ai/clnkr/internal/core/responsebody"
 )
 
 // ThinkingMode describes how Anthropic thinking is configured.
@@ -141,8 +141,6 @@ type contentBlock struct {
 	Input json.RawMessage `json:"input,omitempty"`
 	Text  string          `json:"text,omitempty"`
 }
-
-const maxResponseBytes = 1 << 20 // 1MB
 
 // extractErrorMessage pulls the message from an API error response body.
 // Handles both {"error":{"message":"..."}} and [{...}] array-wrapped forms.
@@ -631,7 +629,7 @@ func (m *Model) doRequest(ctx context.Context, body []byte) ([]byte, error) {
 	}
 	defer resp.Body.Close() //nolint:errcheck // best-effort cleanup
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	respBody, err := responsebody.ReadResponseBody(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}

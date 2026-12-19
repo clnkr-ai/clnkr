@@ -8,8 +8,6 @@ import (
 	"github.com/clnkr-ai/clnkr"
 )
 
-const modelWaitQueryDebugMessage, modelWaitSummaryDebugMessage = "querying model...", "step limit reached, requesting summary"
-
 var modelWaitFrames = [...]string{"╵[-_-]╵", "╶[o_o]╴", "╷[O_O]╷", "╴[o_o]╶"}
 var modelWaitDots = [...]string{"    ", ".   ", "..  ", "... "}
 
@@ -100,18 +98,10 @@ func updateModelWaitForAgentEvent(indicator *modelWaitIndicator, event clnkr.Eve
 	if indicator == nil {
 		return
 	}
-	switch event := event.(type) {
-	case clnkr.EventDebug:
-		switch event.Message {
-		case modelWaitQueryDebugMessage, modelWaitSummaryDebugMessage:
-			indicator.Start()
-		default:
-			indicator.Stop()
-		}
-	case clnkr.EventResponse,
-		clnkr.EventProtocolFailure,
-		clnkr.EventCommandStart,
-		clnkr.EventCommandDone:
+	switch event.(type) {
+	case clnkr.EventModelQueryStart:
+		indicator.Start()
+	case clnkr.EventModelQueryDone:
 		indicator.Stop()
 	}
 }

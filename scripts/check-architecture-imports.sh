@@ -79,12 +79,14 @@ check_edge() {
   case "$target" in "$module"/cmd/internal/*) case "$importer" in "$module"/cmd/*) ;; *) echo "error: $importer -> $target: only cmd/... may import cmd/internal/..." >&2; return 1 ;; esac ;; esac
   case "$target" in "$provider_openaiwire") case "$importer" in "$module"/internal/providers/openai|"$module"/internal/providers/openairesponses) ;; *) echo "error: $importer -> $target: only OpenAI provider packages may import internal/providers/openaiwire" >&2; return 1 ;; esac ;; esac
   case "$kind" in
-    root) case "$target" in "$module"/internal/core/*) ;; *) echo "error: $importer -> $target: root may import only internal/core/..." >&2; return 1 ;; esac ;;
+    root) case "$target" in "$module"/internal/core/*|"$module"/internal/providers/openairesponses) ;; *) echo "error: $importer -> $target: root may import only internal/core/... or internal/providers/openairesponses" >&2; return 1 ;; esac ;;
     core) case "$target" in "$module"/internal/core/*) ;; *) echo "error: $importer -> $target: internal/core/... may import only internal/core/..." >&2; return 1 ;; esac ;;
     provider)
       case "$target" in
         "$module"|"$module"/internal/core/*|"$provider_actwire") ;;
         "$provider_openaiwire") ;;
+        "$module"/internal/providers/providerconfig)
+          [[ "$importer" == "$module/internal/providers/openairesponses" ]] || { echo "error: $importer -> $target: only the Responses adapter may import providerconfig among providers" >&2; return 1; } ;;
         *) echo "error: $importer -> $target: internal/providers/... may import only root clnkr, internal/core/..., actwire, or allowed OpenAI wire helpers..." >&2; return 1 ;;
       esac
       ;;

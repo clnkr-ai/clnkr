@@ -1,4 +1,4 @@
-package clnkr
+package protocol
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 // CanonicalTurnJSON marshals a validated turn into the canonical transcript form.
 func CanonicalTurnJSON(turn Turn) (string, error) {
 	var env jsonEnvelope
-	switch v := turnPointer(turn).(type) {
+	switch v := TurnPointer(turn).(type) {
 	case *ActTurn:
 		if v == nil {
 			return "", fmt.Errorf("canonical turn json: nil *ActTurn")
@@ -37,7 +37,12 @@ func CanonicalTurnJSON(turn Turn) (string, error) {
 		if strings.TrimSpace(v.Question) == "" {
 			return "", ErrEmptyClarify
 		}
-		env = jsonEnvelope{Type: "clarify", Question: v.Question, Reasoning: v.Reasoning}
+		env = jsonEnvelope{
+			Type:      "clarify",
+			Question:  v.Question,
+			Choices:   v.Choices,
+			Reasoning: v.Reasoning,
+		}
 	case *DoneTurn:
 		if v == nil {
 			return "", fmt.Errorf("canonical turn json: nil *DoneTurn")
@@ -45,7 +50,7 @@ func CanonicalTurnJSON(turn Turn) (string, error) {
 		if strings.TrimSpace(v.Summary) == "" {
 			return "", ErrEmptySummary
 		}
-		if err := validateDoneVerification(v.Verification, v.KnownRisks); err != nil {
+		if err := ValidateDoneVerification(v.Verification, v.KnownRisks); err != nil {
 			return "", fmt.Errorf("canonical turn json: %w", err)
 		}
 		verification := v.Verification
@@ -70,7 +75,7 @@ func CanonicalTurnJSON(turn Turn) (string, error) {
 	return string(body), nil
 }
 
-func validateDoneVerification(verification CompletionVerification, knownRisks []string) error {
+func ValidateDoneVerification(verification CompletionVerification, knownRisks []string) error {
 	switch verification.Status {
 	case VerificationVerified, VerificationPartiallyVerified, VerificationNotVerified:
 	default:

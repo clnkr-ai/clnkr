@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/clnkr-ai/clnkr/internal/core/protocol"
 )
 
 func TestProtocolCorrectionMessage(t *testing.T) {
@@ -67,17 +69,6 @@ func TestProtocolCorrectionMessage(t *testing.T) {
 	}
 }
 
-func TestTurnTypes(t *testing.T) {
-	for _, turn := range []Turn{
-		ActTurn{Bash: BashBatch{Commands: []BashAction{{Command: "ls"}}}},
-		&ActTurn{Bash: BashBatch{Commands: []BashAction{{Command: "ls"}}}},
-		ClarifyTurn{Question: "which dir?"},
-		DoneTurn{Summary: "done"},
-	} {
-		turn.turn()
-	}
-}
-
 func TestErrorToReason(t *testing.T) {
 	tests := []struct {
 		err  error
@@ -94,5 +85,14 @@ func TestErrorToReason(t *testing.T) {
 		if got := errorToReason(tt.err); got != tt.want {
 			t.Errorf("errorToReason(%v) = %q, want %q", tt.err, got, tt.want)
 		}
+	}
+}
+
+func TestProtocolIdentity(t *testing.T) {
+	var turn Turn
+	turn, err := protocol.ParseTurn("{")
+	response := []Response{protocol.Response{Turn: turn, ProtocolErr: err}}
+	if !errors.Is(response[0].ProtocolErr, ErrInvalidJSON) {
+		t.Fatal(err)
 	}
 }
